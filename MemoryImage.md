@@ -126,6 +126,7 @@ Parameters:
 - **bytes**: bytes of the image data buffer. Type: `ArrayBufferLike`.
 - **width**: the width of the image. Type: `number`.
 - **height**: the height of the image. Type: `number`.
+- **byteOffset** (optional): byte offset from which to start reading bytes from the raw data when creating the MemoryImage object. Type: `number`.
 - **rowStride** (optional): the length in bytes of a row of pixels in the image data buffer. Default is calculated depending on **width**, **numChannels** and **format**. Type: `number`.
 - **channelOrder** (optional): channel order of the image. Default is _ChannelOrder.rgba_ or _ChannelOrder.rgb_ or _ChannelOrder.red_ or _ChannelOrder.grayAlpha_ (depends on **numChannels**) Type: `ChannelOrder`.
 - **loopCount** (optional): how many times should the animation loop (0 means forever). Default is `0`. Type: `number`.
