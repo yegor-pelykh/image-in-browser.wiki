@@ -27,6 +27,7 @@ The following formats are currently supported for encoding / decoding:
 
 # Information Sections:
 
+- [MemoryImage](MemoryImage)
 - [Format Decoding Functions](Format%20Decoding%20Functions)
 - [Format Encoding Functions](Format%20Encoding%20Functions)
 - [EXIF Data Encoding And Decoding](EXIF%20Data%20Encoding%20And%20Decoding)
