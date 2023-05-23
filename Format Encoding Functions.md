@@ -63,6 +63,7 @@ Encode an image with the JPEG format.
 **Parameters**:
 - **image**: the `MemoryImage` to encode.
 - **quality** (optional): the JPEG quality, in the range [0, 100] where 100 is highest quality. Default is `100`.
+- **chroma** (optional): JPEG Chroma (sub)sampling format. Default is `JpegChroma.yuv444`.
 
 **Returns** the encoded bytes of type `Uint8Array`.
 
