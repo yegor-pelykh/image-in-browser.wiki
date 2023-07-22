@@ -2,6 +2,7 @@
   - [bakeOrientation](#bakeorientation)
   - [copyCrop](#copycrop)
   - [copyCropCircle](#copycropcircle)
+  - [copyExpandCanvas](#copyexpandcanvas)
   - [copyFlip](#copyflip)
   - [copyRectify](#copyrectify)
   - [copyResize](#copyresize)
@@ -58,6 +59,25 @@ Returns a circle cropped copy of **image**, centered at **center** and with the 
 - **radius** (optional): radius of the crop area. Default is `min(image.width, image.height)`.
 - **center** (optional): center point of the crop area. Default is `image.width / 2` for X coordinate and `image.height / 2` for Y coordinate.
 - **antialias** (optional): sets whether anti-aliasing should be applied to the crop area. Default is `true`.
+
+**Returns:** the new `MemoryImage`.
+
+## copyExpandCanvas
+
+```ts
+Transform.copyExpandCanvas(opt: CopyExpandCanvasOptions): MemoryImage
+```
+
+Returns a copy of the **image**, where the original image has been placed on a new canvas of specified size at a specified location, and the rest of the canvas is filled with the specified color or transparent if no color is provided.
+
+**Parameters**:
+- **image**: `MemoryImage` source.
+- **newWidth** (optional): width of the expanded canvas. If **newWidth** is `undefined`, the **padding** must be specified. Default is `undefined`.
+- **newHeight** (optional): height of the expanded canvas. If **newHeight** is `undefined`, the **padding** must be specified. Default is `undefined`.
+- **padding** (optional): padding that will be applied to the image to calculate expanded canvas size. If **padding** is `undefined`, the **newWidth** and **newHeight** parameters must be specified. Default is `undefined`.
+- **position** (optional): position of the source image in the expanded canvas, specified as an enumeration value of type `ExpandCanvasPosition`. Default is `ExpandCanvasPosition.center`.
+- **backgroundColor** (optional): if defined, set all pixels to that color. If not, leave them transparent. Default is `undefined`.
+- **toImage** (optional): if defined, modifies an existing MemoryImage rather than creating a new one. Default is `undefined`.
 
 **Returns:** the new `MemoryImage`.
 
