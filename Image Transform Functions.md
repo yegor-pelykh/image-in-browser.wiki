@@ -127,6 +127,8 @@ Returns a resized copy of the **image**.
 - **width** (optional): the width of the resized image. If **width** isn't specified, then it will be determined by the aspect ratio of **image** and **height**.
 - **height** (optional): the height of the resized image. If **height** isn't specified, then it will be determined by the aspect ratio of **image** and **width**.
 - **interpolation** (optional): interpolation type. Default is `Interpolation.nearest`.
+- **maintainAspect** (optional): if is true, **image** will fill the new resolution without changing the aspect ratio, using **backgroundColor**. Otherwise, **image** will be stretched. Only used if both **width** and **height** are specified. Default is `false`.
+- **backgroundColor** (optional): color for filling empty space when **maintainAspect** is true. Default is `undefined`.
 
 **Returns:** the new `MemoryImage`.
 
