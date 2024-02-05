@@ -2,8 +2,10 @@
   - [What is Decoding](#what-is-decoding)
   - [Generic Decoding Functions](#generic-decoding-functions)
     - [decodeImage](#decodeimage)
+    - [decodeImageByMimeType](#decodeimagebymimetype)
     - [decodeNamedImage](#decodenamedimage)
     - [findDecoderForData](#finddecoderfordata)
+    - [findDecoderForMimeType](#finddecoderformimetype)
     - [findDecoderForNamedImage](#finddecoderfornamedimage)
   - [Format-Specific Decoding Functions](#format-specific-decoding-functions)
     - [decodeBmp](#decodebmp)
@@ -13,6 +15,7 @@
     - [decodePng](#decodepng)
     - [decodeTga](#decodetga)
     - [decodeTiff](#decodetiff)
+    - [decodeWebP](#decodewebp)
 
 # Format Decoding Functions
 
@@ -39,7 +42,25 @@ Decode the given image file bytes by first identifying the format of the file an
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame.(relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
+
+**Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### decodeImageByMimeType
+
+```ts
+decodeImageByMimeType(opt: DecodeImageByMimeTypeOptions): MemoryImage | undefined
+```
+
+Decodes the given image file bytes, using the MIME type to determine the decoder.
+
+**Parameters**:
+
+- **data**: The content of the image file of type `TypedArray`.
+- **mimeType**: The MIME type. For example, `image/png`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -55,7 +76,8 @@ Identify the format of the image using the file extension provided by `name`, an
 
 - **data**: The content of the image file of type `TypedArray`.
 - **name**: Filename or extension (including dot). For example, `image.png` or `.png`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -70,6 +92,20 @@ Returns the Decoder that can decode the given image data.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
+
+**Returns** the `Decoder` that can decode the given image data or `undefined` if no matching decoder is found.
+
+### findDecoderForMimeType
+
+```ts
+findDecoderForMimeType(mimeType: string): Decoder | undefined
+```
+
+Return the Decoder that can decode image of the given MIME type.
+
+**Parameters**:
+
+- **mimeType**: the MIME type, as `string`. For example, `image/png`.
 
 **Returns** the `Decoder` that can decode the given image data or `undefined` if no matching decoder is found.
 
@@ -99,7 +135,6 @@ Decode a BMP formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -114,7 +149,7 @@ Decode a GIF formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -129,7 +164,7 @@ Decode an ICO formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -158,7 +193,7 @@ Decode a PNG formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -173,7 +208,7 @@ Decode a TGA (Targa) formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -188,6 +223,21 @@ Decode a TIFF formatted image.
 **Parameters**:
 
 - **data**: The content of the image file of type `TypedArray`.
-- **frame** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+
+**Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### decodeWebP
+
+```ts
+decodeWebP(opt: DecodeImageOptions): MemoryImage | undefined {
+```
+
+Decode a WebP formatted image.
+
+**Parameters**:
+
+- **data**: The content of the image file of type `TypedArray`.
+- **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
