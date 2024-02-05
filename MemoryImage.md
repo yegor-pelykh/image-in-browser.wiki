@@ -42,7 +42,6 @@
     - [setExtraChannel](#setextrachannel)
     - [getRange](#getrange)
     - [toUint8Array](#touint8array)
-    - [toUint8Array](#touint8array-1)
     - [remapChannels](#remapchannels)
     - [isBoundsSafe](#isboundssafe)
     - [getColor](#getcolor)
@@ -63,6 +62,7 @@
     - [addTextData](#addtextdata)
     - [getColorExtremes](#getcolorextremes)
     - [toString](#tostring)
+    - [toUint8Array](#touint8array)
 
 # MemoryImage
 
@@ -134,8 +134,8 @@ Parameters:
 - **frameDuration** (optional): how long each frame should be displayed, in milliseconds. Default is `0`. Type: `number`.
 - **frameIndex** (optional): the index of this image in the parent animations frame list. Default is `0`. Type: `number`.
 - **backgroundColor** (optional): the suggested background color to clear the canvas with. Default is `undefined`. Type: `Color`.
-- **format** (optional): the format of the image pixels. Type: `Format`.
-- **numChannels** (optional): the number of color channels for the image. Type: `number`.
+- **format** (optional): the data type of pixel channel values. _Format.uint8_ is the most typical format for images, where each pixel value is an unsigned byte with values in the range [0, 255]. Type: `Format`.
+- **numChannels** (optional): the number of pixel channels in the **bytes** data. Default is `3`. Type: `number`.
 - **withPalette** (optional): specifies whether a palette should be created. Type: `boolean`.
 - **paletteFormat** (optional): image palette format. Type: `Format`.
 - **palette** (optional): the palette of the image. Type: `Palette`.
@@ -501,10 +501,14 @@ Get a `Uint8Array` view of the image storage data.
 getBytes(order?: ChannelOrder): Uint8Array
 ```
 
-Similar to **toUint8Array**, but will convert the channels of the image pixels to the given **order**, if speecified. If that happens, the returned bytes will be a copy and not a direct view of the image data.
+Similar to **toUint8Array**, but will convert the channels of the image pixels to the given **order**. If that happens,
+the returned bytes will be a copy and not a direct view of the image data. If the number of channels needed by **order**
+differs from what the image has, the bytes will come from a converted image. If the converted image needs an alpha
+channel added, then you can use the **alpha** argument to specify the value of the added alpha channel.
 
 Parameters:
 - **order** (optional): the channel order. If not specified, the result will be exactly the same as from **toUint8Array** method.
+- **alpha** (optional): the value of the alpha channel (if the converted image needs an alpha channel added)
 
 **Returns** bytes of the image data.
 
