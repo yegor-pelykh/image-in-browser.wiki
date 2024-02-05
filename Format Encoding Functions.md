@@ -1,7 +1,9 @@
 - [Format Encoding Functions](#format-encoding-functions)
   - [What is Encoding](#what-is-encoding)
   - [Generic Encoding Functions](#generic-encoding-functions)
+    - [encodeImageByMimeType](#encodeimagebymimetype)
     - [encodeNamedImage](#encodenamedimage)
+    - [findEncoderForMimeType](#findencoderformimetype)
     - [findEncoderForNamedImage](#findencoderfornamedimage)
   - [Format-Specific Encoding Functions](#format-specific-encoding-functions)
     - [encodeJpg](#encodejpg)
@@ -23,6 +25,21 @@ The following functions provide a high level interface for encoding images. You 
 
 ## Generic Encoding Functions
 
+### encodeImageByMimeType
+
+```ts
+encodeImageByMimeType(opt: EncodeImageByMimeTypeOptions): Uint8Array | undefined
+```
+
+Encode the MemoryImage to the format determined by the MIME type.
+If a format wasn't able to be identified, `undefined` will be returned.
+
+**Parameters**:
+- **mimeType**: the MIME type, as `string`. For example, `image/png`.
+- **image**: the `MemoryImage` to encode.
+
+**Returns** the encoded bytes of type `Uint8Array` or `undefined` if no matching encoder is found.
+
 ### encodeNamedImage
 
 ```ts
@@ -36,6 +53,19 @@ Identify the format of the image and encode it with the appropriate encoder.
 - **image**: the `MemoryImage` to encode.
 
 **Returns** the encoded bytes of type `Uint8Array` or `undefined` if no matching encoder is found.
+
+### findEncoderForMimeType
+
+```ts
+findEncoderForMimeType(mimeType: string): Encoder | undefined
+```
+
+Return the Encoder that can encode image with the given MIME type.
+
+**Parameters**:
+- **mimeType**: the MIME type, as `string`. For example, `image/png`.
+
+**Returns** the `Encoder` that can encode the given image or `undefined` if no matching encoder is found.
 
 ### findEncoderForNamedImage
 
