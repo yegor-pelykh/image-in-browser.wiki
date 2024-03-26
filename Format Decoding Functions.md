@@ -13,6 +13,7 @@
     - [decodeIco](#decodeico)
     - [decodeJpg](#decodejpg)
     - [decodePng](#decodepng)
+    - [decodePnm](#decodepnm)
     - [decodeTga](#decodetga)
     - [decodeTiff](#decodetiff)
     - [decodeWebP](#decodewebp)
@@ -194,6 +195,20 @@ Decode a PNG formatted image.
 
 - **data**: The content of the image file of type `TypedArray`.
 - **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+
+**Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### decodePnm
+
+```ts
+decodePnm(opt: DecodeOptions): MemoryImage | undefined
+```
+
+Decode a PNM formatted image.
+
+**Parameters**:
+
+- **data**: The contents of the PNM file of type `TypedArray`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 

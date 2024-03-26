@@ -17,14 +17,20 @@ Since this library is written entirely in Typescript and is not a native executa
 
 The following formats are currently supported for encoding / decoding:
 
+**Read / Write**
+
 - BMP,
-- GIF / Animated GIF,
+- GIF, animated GIF,
 - ICO,
-- JPEG,
-- PNG / Animated APNG,
+- JPG,
+- PNG, animated APNG,
 - TGA,
 - TIFF
-- WEBP (only decoding)
+
+**Read Only**
+
+- PNM, PBM, PGM, PPM
+- WEBP, animated WEBP
 
 # Information Sections:
 
