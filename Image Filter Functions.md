@@ -35,6 +35,7 @@
   - [sketch](#sketch)
   - [smooth](#smooth)
   - [sobel](#sobel)
+  - [solarize](#solarize)
   - [stretchDistortion](#stretchdistortion)
   - [vignette](#vignette)
 
@@ -674,6 +675,21 @@ Apply Sobel edge detection filtering to the image.
 - **amount** (optional): controls the strength of the effect, in the range [0, 1]. Default is `1`.
 - **mask** (optional): sets a mask of type `MemoryImage` that specifies which area the filter will apply to. Default is `undefined`.
 - **maskChannel** (optional): specifies which mask channel to consider when applying the filter. Default is `Channel.luminance`.
+
+**Returns** the modified `MemoryImage`.
+
+## solarize
+
+```ts
+Filter.solarize(opt: SolarizeOptions): MemoryImage
+```
+
+Solarize the colors of the image.
+
+**Parameters**:
+- **image**: the `MemoryImage` to modify.
+- **threshold**: solarization threshold. Should be an integer value from `1` to `254`.
+- **mode** (optional): sets solarization mode (_SolarizeMode.highlights_ - bright objects become black, _SolarizeMode.shadows_ - solarize shadows). Default is `SolarizeMode.highlights`.
 
 **Returns** the modified `MemoryImage`.
 
