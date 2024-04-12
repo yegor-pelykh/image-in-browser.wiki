@@ -4,6 +4,8 @@
     - [decodeImage](#decodeimage)
     - [decodeImageByMimeType](#decodeimagebymimetype)
     - [decodeNamedImage](#decodenamedimage)
+    - [findFormatForData](#findformatfordata)
+    - [findDecoderForFormat](#finddecoderforformat)
     - [findDecoderForData](#finddecoderfordata)
     - [findDecoderForMimeType](#finddecoderformimetype)
     - [findDecoderForNamedImage](#finddecoderfornamedimage)
@@ -81,6 +83,35 @@ Identify the format of the image using the file extension provided by `name`, an
 - **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### findFormatForData
+
+```ts
+findFormatForData(data: TypedArray): ImageFormat
+```
+
+Returns the `ImageFormat` for the given file data.
+
+**Parameters**:
+
+- **data**: The content of the image file of type `TypedArray`.
+
+**Returns** the `ImageFormat` corresponding to the provided image data set. If the format is not found, returns `ImageFormat.invalid`.
+
+
+### findDecoderForFormat
+
+```ts
+findDecoderForFormat(format: ImageFormat): Decoder | undefined
+```
+
+Returns the Decoder for the given `ImageFormat`.
+
+**Parameters**:
+
+- **format**: `ImageFormat` for which a decoder needs to be found.
+
+**Returns** the `Decoder` that can decode the given image format or `undefined` if no matching decoder is found.
 
 ### findDecoderForData
 
