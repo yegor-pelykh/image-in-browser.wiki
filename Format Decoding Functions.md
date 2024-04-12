@@ -37,7 +37,7 @@ The following functions provide a high level interface for decoding images. You 
 ### decodeImage
 
 ```ts
-decodeImage(opt: DecodeImageOptions): MemoryImage | undefined
+decodeImage(opt: DecodeImageLargestOptions): MemoryImage | undefined
 ```
 
 Decode the given image file bytes by first identifying the format of the file and using that decoder to decode the file into a single frame MemoryImage.
@@ -46,7 +46,7 @@ Decode the given image file bytes by first identifying the format of the file an
 
 - **data**: The content of the image file of type `TypedArray`.
 - **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
-- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
+- **largest** (optional): If `true`, specifies that the largest frame should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -63,7 +63,7 @@ Decodes the given image file bytes, using the MIME type to determine the decoder
 - **data**: The content of the image file of type `TypedArray`.
 - **mimeType**: The MIME type. For example, `image/png`.
 - **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
-- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
+- **largest** (optional): If `true`, specifies that the largest frame should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -80,7 +80,7 @@ Identify the format of the image using the file extension provided by `name`, an
 - **data**: The content of the image file of type `TypedArray`.
 - **name**: Filename or extension (including dot). For example, `image.png` or `.png`.
 - **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
-- **largest** (optional): If `true`, specifies that the largest frame size should be decoded if the image is an icon (ICO). Default is `false`.
+- **largest** (optional): If `true`, specifies that the largest frame should be decoded if the image is an icon (ICO). Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
@@ -188,7 +188,7 @@ Decode a GIF formatted image.
 ### decodeIco
 
 ```ts
-decodeIco(opt: DecodeImageOptions): MemoryImage | undefined
+decodeIco(opt: DecodeImageLargestOptions): MemoryImage | undefined
 ```
 
 Decode an ICO formatted image.
@@ -197,6 +197,7 @@ Decode an ICO formatted image.
 
 - **data**: The content of the image file of type `TypedArray`.
 - **frameIndex** (optional): Decode only a specific frame (relevant only for an animated image). This parameter specifies the frame number. Default is `undefined`.
+- **largest** (optional): If `true`, specifies that the largest frame should be decoded. Default is `false`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
