@@ -211,6 +211,7 @@ Fill a rectangle in the **image** with the given **color**.
 - **rect**: rectangle coordinates of type `Rectangle`.
 - **color**: fill color.
 - **radius**: the rectangle corner radius. Default is `0`.
+- **alphaBlend** (optional): sets whether alpha blending should be used. Default is `true`.
 - **mask** (optional): sets he mask to apply to the object being drawn. Default is `undefined`.
 - **maskChannel** (optional): specifies which mask channel to consider when masking an object. Default is `Channel.luminance`.
 
