@@ -173,7 +173,7 @@ Decode a BMP formatted image.
 ### decodeGif
 
 ```ts
-decodeGif(opt: DecodeImageOptions): MemoryImage | undefined
+decodeGif(opt: DecodeMultiframeOptions): MemoryImage | undefined
 ```
 
 Decode a GIF formatted image.
@@ -218,7 +218,7 @@ Decode a JPEG formatted image.
 ### decodePng
 
 ```ts
-decodePng(opt: DecodeImageOptions): MemoryImage | undefined
+decodePng(opt: DecodeMultiframeOptions): MemoryImage | undefined
 ```
 
 Decode a PNG formatted image.
@@ -247,7 +247,7 @@ Decode a PNM formatted image.
 ### decodeTga
 
 ```ts
-decodeTga(opt: DecodeImageOptions): MemoryImage | undefined
+decodeTga(opt: DecodeMultiframeOptions): MemoryImage | undefined
 ```
 
 Decode a TGA (Targa) formatted image.
@@ -262,7 +262,7 @@ Decode a TGA (Targa) formatted image.
 ### decodeTiff
 
 ```ts
-decodeTiff(opt: DecodeImageOptions): MemoryImage | undefined
+decodeTiff(opt: DecodeMultiframeOptions): MemoryImage | undefined
 ```
 
 Decode a TIFF formatted image.
@@ -277,7 +277,7 @@ Decode a TIFF formatted image.
 ### decodeWebP
 
 ```ts
-decodeWebP(opt: DecodeImageOptions): MemoryImage | undefined {
+decodeWebP(opt: DecodeMultiframeOptions): MemoryImage | undefined {
 ```
 
 Decode a WebP formatted image.
