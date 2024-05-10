@@ -11,6 +11,7 @@
     - [encodeTga](#encodetga)
     - [encodeGif](#encodegif)
     - [encodeTiff](#encodetiff)
+    - [encodePvr](#encodepvr)
     - [encodeBmp](#encodebmp)
     - [encodeIco](#encodeico)
     - [encodeIcoImages](#encodeicoimages)
@@ -155,6 +156,19 @@ Encode an image with the TIFF format.
 **Parameters**:
 - **image**: the `MemoryImage` to encode.
 - **singleFrame** (optional): specifies whether only one frame should be encoded. Default is `false`.
+
+**Returns** the encoded bytes of type `Uint8Array`.
+
+### encodePvr
+
+```ts
+encodePvr(opt: EncodeOptions): Uint8Array
+```
+
+Encode an image to the PVR format.
+
+**Parameters**:
+- **image**: the `MemoryImage` to encode.
 
 **Returns** the encoded bytes of type `Uint8Array`.
 
