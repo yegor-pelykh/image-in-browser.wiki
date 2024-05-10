@@ -16,6 +16,8 @@
     - [decodeJpg](#decodejpg)
     - [decodePng](#decodepng)
     - [decodePnm](#decodepnm)
+    - [decodePsd](#decodepsd)
+    - [decodePvr](#decodepvr)
     - [decodeTga](#decodetga)
     - [decodeTiff](#decodetiff)
     - [decodeWebP](#decodewebp)
@@ -241,6 +243,34 @@ Decode a PNM formatted image.
 **Parameters**:
 
 - **data**: The contents of the PNM file of type `TypedArray`.
+
+**Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### decodePsd
+
+```ts
+decodePsd(opt: DecodeOptions): MemoryImage | undefined
+```
+
+Decode a Photoshop PSD formatted image.
+
+**Parameters**:
+
+- **data**: The content of the image file of type `TypedArray`.
+
+**Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
+
+### decodePvr
+
+```ts
+decodePvr(opt: DecodeOptions): MemoryImage | undefined
+```
+
+Decode a PVR formatted image.
+
+**Parameters**:
+
+- **data**: The content of the image file of type `TypedArray`.
 
 **Returns** the decoded `MemoryImage` or `undefined` if the data cannot be decoded.
 
