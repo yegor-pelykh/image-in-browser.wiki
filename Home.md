@@ -4,14 +4,10 @@
 
 - works both in Node.js and in the browser (no need for server-side Node.js)
 - written entirely in Typescript with transpiling into Javascript
-- fully compatible with the ES6 standard and provides typings for use with Typescript
-- may be used as an NPM package or as a compact Javascript minified file
+- doesn't have any dependencies on other packages
+- is a full-fledged modern ES (ECMAScript) module
 
 This library may be especially useful when you need to work with static or animated images directly in the browser code when the code is isolated from the system it's running on.
-
-# Performance Warning
-
-Since this library is written entirely in Typescript and is not a native executable library, its performance will not be as fast as a the native library.
 
 # Supported Image Formats
 
@@ -38,6 +34,18 @@ The following formats are currently supported for encoding / decoding:
 
 - CUR
 
+# Examples of using
+
+You can see examples of using this library by checking out the repository that was specifically created for publishing code examples there:
+
+[image-in-browser.examples](https://github.com/yegor-pelykh/image-in-browser.examples) (GitHub)
+
+It will be supplemented and updated over time.
+
+# Performance Warning
+
+Since this library is written entirely in Typescript and is not a native executable library, its performance will not be as fast as a the native library.
+
 # Information Sections:
 
 - [MemoryImage](MemoryImage)
@@ -47,4 +55,3 @@ The following formats are currently supported for encoding / decoding:
 - [Drawing Functions](Drawing%20Functions)
 - [Image Filter Functions](Image%20Filter%20Functions)
 - [Image Transform Functions](Image%20Transform%20Functions)
-- [Examples](Examples)
