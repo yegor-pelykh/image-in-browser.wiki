@@ -204,6 +204,7 @@ Set the contrast level for the **image**.
 **Parameters**:
 - **image**: the `MemoryImage` to modify.
 - **contrast**: value below `100` will decrees the contrast of the image, and values above `100` will increase the contrast. A contrast of `100` will have no affect.
+- **mode** (optional): contrast mode of type `ContrastMode`: `proportional` or `scurve`. Default is `ContrastMode.proportional`.
 - **mask** (optional): sets a mask of type `MemoryImage` that specifies which area the filter will apply to. Default is `undefined`.
 - **maskChannel** (optional): specifies which mask channel to consider when applying the filter. Default is `Channel.luminance`.
 
