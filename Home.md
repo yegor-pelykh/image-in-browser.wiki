@@ -9,30 +9,30 @@
 
 This library may be especially useful when you need to work with static or animated images directly in the browser code when the code is isolated from the system it's running on.
 
-# Supported Image Formats
+# Supported image formats
 
 The following formats are currently supported for encoding / decoding:
 
 **Read / Write**
 
-- BMP
-- GIF, animated GIF
-- ICO
-- JPG
-- PNG, animated APNG
-- TGA
-- PVR
-- TIFF
+- **BMP**
+- **GIF, animated GIF**
+- **ICO**
+- **JPG**
+- **PNG, animated APNG**
+- **TGA**
+- **PVR**
+- **TIFF**
 
 **Read Only**
 
-- PNM, PBM, PGM, PPM
-- PSD
-- WEBP, animated WEBP
+- **PNM, PBM, PGM, PPM**
+- **PSD**
+- **WEBP, animated WEBP**
 
 **Write Only**
 
-- CUR
+- **CUR**
 
 # Examples of using
 
@@ -42,11 +42,11 @@ You can see examples of using this library by checking out the repository that w
 
 It will be supplemented and updated over time.
 
-# Performance Warning
+# Performance warning
 
 Since this library is written entirely in Typescript and is not a native executable library, its performance will not be as fast as a the native library.
 
-# Information Sections:
+# Information sections:
 
 - [MemoryImage](MemoryImage)
 - [Format Decoding Functions](Format%20Decoding%20Functions)
