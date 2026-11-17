@@ -2,6 +2,10 @@
 
 The `Palette` interface represents an indexed color table. It maps integer indices to RGBA color values. Primarily used by GIF encoding and paletted image formats.
 
+Palettes carry alpha: a paletted image decoded from BMP, ICO, PNG or TIFF keeps
+the transparency of its palette entries, and encoders that write a palette
+preserve it.
+
 ---
 
 ## Interface
@@ -132,7 +136,8 @@ const color = palette.getRed(index); // 255
 
 ## Quantizer Palette Interaction
 
-Quantizers produce palettes:
+Quantizers produce palettes; see [[Quantizers|Quantizers]] for the available
+implementations and their trade-offs:
 
 ```typescript
 import { OctreeQuantizer, decodePng } from 'image-in-browser';
@@ -147,6 +152,13 @@ for (let i = 0; i < palette.numColors; i++) {
   );
 }
 ```
+
+## Related Pages
+
+- [[Color|Color]] -- Color values stored in palette entries.
+- [[Pixel|Pixel]] -- Palette-indexed pixel access.
+- [[Core Classes|Core-Classes]] -- The `Palette` interface.
+- [[Quantizers|Quantizers]] -- Creating palettes from images.
 
 ---
 

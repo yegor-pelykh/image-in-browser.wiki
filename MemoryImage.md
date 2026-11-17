@@ -1,6 +1,6 @@
 # MemoryImage
 
-The `MemoryImage` class is the central data structure of the library. It holds pixel data, metadata, frame information for animations, EXIF data, ICC profiles, and text data. It implements `Iterable<Pixel>`.
+The `MemoryImage` class is the central data structure of the library. It holds pixel data, metadata, frame information for animations, EXIF data (see [[EXIF Metadata|EXIF]]), ICC profiles (see [[ICC Profiles|ICC-Profiles]]), and text data. It implements `Iterable<Pixel>`.
 
 ---
 
@@ -10,7 +10,7 @@ The `MemoryImage` class is the central data structure of the library. It holds p
 constructor(opt?: MemoryImageCreateOptions);
 ```
 
-If `opt` is omitted, an empty `MemoryImage` is created (no pixel data allocated).
+If `opt` is omitted, an empty `MemoryImage` is created (no pixel data allocated). When `opt` is given, `width` and `height` are required; negative dimensions throw a `RangeError`.
 
 ### `MemoryImageCreateOptions`
 
@@ -19,7 +19,7 @@ If `opt` is omitted, an empty `MemoryImage` is created (no pixel data allocated)
 | `width` | `number` | **Yes** | -- | Image width in pixels |
 | `height` | `number` | **Yes** | -- | Image height in pixels |
 | `format` | `Format` | No | `Format.uint8` | Pixel format |
-| `numChannels` | `number` | No | 3 | Number of channels (3 for RGB, 4 for RGBA) |
+| `numChannels` | `number` | No | 3 | Number of channels: 1 = grayscale, 2 = grayscale + alpha, 3 = RGB, 4 = RGBA |
 | `withPalette` | `boolean` | No | `false` | Create with an indexed palette |
 | `paletteFormat` | `Format` | No | `Format.uint8` | Format for palette entries |
 | `palette` | `Palette` | No | -- | Pre-existing palette |
@@ -81,8 +81,10 @@ Extends `MemoryImageCreateOptions`:
 | `bytes` | `ArrayBufferLike` | **Yes** | Raw pixel buffer |
 | `byteOffset` | `number` | No | Byte offset into buffer |
 | `rowStride` | `number` | No | Bytes per row (default: `width * numChannels * bytesPerChannel`) |
-| `channelOrder` | `ChannelOrder` | No | Channel layout of the input buffer |
+| `channelOrder` | `ChannelOrder` | No | Channel layout of the input buffer; if `numChannels` is omitted, its channel count is used |
 | *(all `MemoryImageCreateOptions` fields)* | | | |
+
+When neither `numChannels` nor `channelOrder` is given, the image has 3 channels.
 
 ### `fromResized(other: MemoryImage, width: number, height: number, skipAnimation = false): MemoryImage`
 
@@ -105,7 +107,7 @@ Creates a new resized copy of the source image. Does NOT perform interpolation â
 | `height` | `number` | get | Image height in pixels |
 | `format` | `Format` | get | Pixel format |
 | `formatType` | `FormatType` | get | uint, int, or float |
-| `numChannels` | `number` | get | Number of channels (1-4) |
+| `numChannels` | `number` | get | Number of channels: 1 = gray, 2 = gray + alpha, 3 = RGB, 4 = RGBA |
 | `hasAlpha` | `boolean` | get | Whether the image has an alpha channel |
 | `hasPalette` | `boolean` | get | Whether the image uses a palette |
 | `supportsPalette` | `boolean` | get | Whether the format supports palettes |
@@ -119,7 +121,7 @@ Creates a new resized copy of the source image. Does NOT perform interpolation â
 | `buffer` | `ArrayBufferLike \| undefined` | get | Raw pixel buffer |
 | `byteLength` | `number` | get | Total byte length of pixel data |
 | `rowStride` | `number` | get | Bytes per row |
-| `data` | `MemoryImageData \| undefined` | get | Underlying data object |
+| `data` | `MemoryImageData \| undefined` | get/set | Underlying data object |
 | `exifData` | `ExifData` | get/set | EXIF metadata |
 | `hasExif` | `boolean` | get | Whether EXIF data exists |
 | `iccProfile` | `IccProfile \| undefined` | get/set | ICC color profile |
@@ -132,6 +134,27 @@ Creates a new resized copy of the source image. Does NOT perform interpolation â
 | `frameIndex` | `number` | get/set | Current frame index |
 | `frameType` | `FrameType` | get/set | Frame type |
 | `loopCount` | `number` | get/set | Animation loop count |
+
+### `IccProfile`
+
+The `iccProfile` property holds an ICC color profile carried by JPEG, PNG and
+WebP files. See [[ICC Profiles|ICC-Profiles]] for how each format stores it.
+
+```typescript
+class IccProfile {
+  constructor(name: string, compression: IccProfileCompression, data: Uint8Array);
+  readonly name: string;
+  readonly compression: IccProfileCompression;
+  readonly data: Uint8Array;
+  static from(other: IccProfile): IccProfile;
+  compressed(): Uint8Array;
+  decompressed(): Uint8Array;
+  clone(): IccProfile;
+}
+```
+
+`IccProfileCompression` is `none` (0) or `deflate` (1). `compressed`/`decompressed`
+convert as needed; codecs call them when writing or reading the profile.
 
 ---
 
@@ -148,11 +171,11 @@ console.log(pixel.r, pixel.g, pixel.b, pixel.a);
 
 ### `getPixelSafe(x, y, pixel?): Pixel`
 
-Same as `getPixel` but clamps coordinates to image bounds.
+Like `getPixel`, but returns `UndefinedPixel` for out-of-bounds coordinates instead of reading unsafe memory.
 
 ### `getPixelClamped(x, y, pixel?): Pixel`
 
-Clamps coordinates to `[0, width-1]` and `[0, height-1]`.
+Clamps coordinates to `[0, width-1]` and `[0, height-1]` and returns that pixel.
 
 ### `getPixelIndex(x, y): number`
 
@@ -162,6 +185,8 @@ Returns the palette index at `(x, y)`. For paletted images only.
 
 Returns an interpolated color value at fractional coordinates. Does NOT return a Pixel, but a Color.
 
+Taps with different alpha are weighted by alpha, so the colors of fully transparent pixels do not bleed into visible edges.
+
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `fx` | `number` | **Yes** | Fractional x-coordinate |
@@ -170,11 +195,11 @@ Returns an interpolated color value at fractional coordinates. Does NOT return a
 
 ### `getPixelLinear(fx, fy): Color`
 
-Bilinear interpolation at fractional coordinates.
+Bilinear interpolation at fractional coordinates, alpha-weighted as above.
 
 ### `getPixelCubic(fx, fy): Color`
 
-Bicubic interpolation at fractional coordinates.
+Bicubic interpolation at fractional coordinates, alpha-weighted as above.
 
 ### `setPixel(x, y, c: Color | Pixel): void`
 
@@ -228,6 +253,24 @@ Converts the image to a different format/channel configuration.
 ### `getBytes(opt?: MemoryImageGetBytesOptions): Uint8Array`
 
 Exports pixel data as a `Uint8Array`.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `order` | `ChannelOrder` | current layout | Requested channel layout |
+| `alpha` | `number` | -- | Alpha value used when the requested order adds an alpha channel |
+
+If `order` asks for a different number of channels than the image has (for
+example `rgba` for a 3-channel image), the image is converted first; `alpha`
+controls the value of the new alpha channel.
+
+### `MemoryImageGetBytesOptions`
+
+```typescript
+interface MemoryImageGetBytesOptions {
+  order?: ChannelOrder;
+  alpha?: number;
+}
+```
 
 ### `getRange(x: number, y: number, width: number, height: number): Iterator<Pixel>`
 
@@ -339,6 +382,13 @@ console.log(hdr.getPixel(10, 10).r); // ~1.0
 // Export pixel bytes in BGRA order
 const bgraBytes = image.getBytes({ order: ChannelOrder.bgra });
 ```
+
+## Related Pages
+
+- [[ICC Profiles|ICC-Profiles]] -- The `iccProfile` property and its formats.
+- [[Core Classes|Core-Classes]] -- `MemoryImageData`, `Pixel` and related interfaces.
+- [[Pixel|Pixel]] -- Pixel iteration and positional access.
+- [[Drawing|Drawing]] -- Drawing directly on a `MemoryImage`.
 
 ---
 

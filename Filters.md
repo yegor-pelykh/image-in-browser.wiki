@@ -1,6 +1,16 @@
 # Filters
 
-The `Filter` abstract class provides 35+ static image filter methods. All filters operate in-place on a `MemoryImage` and return the same image for chaining.
+The `Filter` abstract class provides 40+ static image filter methods. Most
+filters modify the image in place and return the same `MemoryImage` for
+chaining. Paletted images are first expanded to full color, so for those the
+returned image is a new, non-indexed image and the input is left unchanged.
+Three groups return a **new** image instead:
+
+| Filter | Result |
+|--------|--------|
+| `ditherImage`, `ditherImageBayer`, `quantize` | A new palette-indexed `MemoryImage` (1 channel + palette); the input is not modified |
+| `bumpToNormal` | A new image holding the normal map |
+| `hdrToLdr` | A new 8-bit image holding the tone-mapped result |
 
 ---
 
@@ -11,12 +21,24 @@ Most filter options extend a base pattern:
 ```typescript
 interface FilterOptions {
   image: MemoryImage;
-  maskChannel?: Channel;    // Channel to use as mask
+  maskChannel?: Channel;    // Channel to use as mask (default: Channel.luminance)
   mask?: MemoryImage;       // Mask image
 }
 ```
 
 When a `mask` is provided, the filter only affects pixels where the mask channel is non-zero.
+
+Several filters that average or blend colors also accept:
+
+```typescript
+linearBlend?: boolean;      // Average/blend in linear light instead of sRGB
+```
+
+This is slower because it works on a float32 copy, but it keeps soft edges from
+looking dark. It is available on `gaussianBlur`, `smooth`, `pixelate`,
+`bulgeDistortion`, `stretchDistortion`, `vignette` and `separableConvolution`.
+The dither, quantize, contrast and tone-mapping filters always work on the
+stored values. See [[Linear Light|Linear-Light]] for the rationale and trade-offs.
 
 ---
 
@@ -24,7 +46,7 @@ When a `mask` is provided, the filter only affects pixels where the mask channel
 
 ### `adjustColor(opt: AdjustColorOptions): MemoryImage`
 
-Adjusts color balance, brightness, contrast, and more.
+Adjusts color balance, brightness, contrast, saturation and more, all in one pass.
 
 ```typescript
 interface AdjustColorOptions {
@@ -32,31 +54,40 @@ interface AdjustColorOptions {
   blacks?: Color;         // Black level adjustment
   whites?: Color;         // White level adjustment
   mids?: Color;           // Midtone adjustment
-  contrast?: number;       // Contrast multiplier
-  brightness?: number;     // Brightness offset
-  saturation?: number;     // Saturation multiplier
-  gamma?: number;          // Gamma correction
-  exposure?: number;       // Exposure adjustment
-  hue?: number;            // Hue shift in degrees
-  amount?: number;         // Overall effect strength (0-1)
+  contrast?: number;      // Contrast multiplier, 0-2 (default: 1)
+  saturation?: number;    // Saturation multiplier (default: 1)
+  brightness?: number;    // Brightness multiplier (default: 1)
+  gamma?: number;         // Gamma exponent (default: 1)
+  exposure?: number;      // Exposure multiplier (default: 1)
+  hue?: number;           // Hue shift in degrees (default: 0)
+  amount?: number;        // Blend with the original, 0-1 (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ```typescript
 import { Filter } from 'image-in-browser';
-Filter.adjustColor({ image, brightness: 0.1, contrast: 1.2, saturation: 1.5 });
+Filter.adjustColor({ image, brightness: 1.1, contrast: 1.2, saturation: 1.5 });
 ```
 
 ### `contrast(opt: ContrastOptions): MemoryImage`
 
-Adjusts image contrast.
+Adjusts image contrast. `contrast` is on a **0-100** scale, where `100` leaves
+the image unchanged; it is not a 1.0 multiplier.
 
 ```typescript
 interface ContrastOptions {
   image: MemoryImage;
-  contrast: number;         // Contrast multiplier
+  contrast: number;         // 0-100, 100 = no change
   mode?: ContrastMode;      // proportional (default) or scurve
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
+```
+
+```typescript
+Filter.contrast({ image, contrast: 150 });
 ```
 
 ### `gamma(opt: GammaOptions): MemoryImage`
@@ -66,7 +97,9 @@ Applies gamma correction.
 ```typescript
 interface GammaOptions {
   image: MemoryImage;
-  gamma: number;            // Gamma value (e.g. 2.2)
+  gamma: number;            // Gamma exponent (e.g. 2.2)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -77,7 +110,7 @@ Scales RGBA channels independently.
 ```typescript
 interface ScaleRgbaOptions {
   image: MemoryImage;
-  scale: Color;
+  scale: Color;             // Per-channel multipliers
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -85,7 +118,7 @@ interface ScaleRgbaOptions {
 
 ```typescript
 import { Filter, ColorFloat32 } from 'image-in-browser';
-Filter.scaleRgba({ image, scale: new ColorFloat32([1.2, 1.0, 0.8, 1.0]) }); // boost red, reduce blue
+Filter.scaleRgba({ image, scale: ColorFloat32.rgba(1.2, 1.0, 0.8, 1.0) }); // boost red, reduce blue
 ```
 
 ---
@@ -99,6 +132,9 @@ Converts to grayscale using luminance weights.
 ```typescript
 interface GrayscaleOptions {
   image: MemoryImage;
+  amount?: number;          // Blend amount 0-1 (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -110,6 +146,8 @@ Applies sepia tone.
 interface SepiaOptions {
   image: MemoryImage;
   amount?: number;          // 0.0 - 1.0 (default: 1.0)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -120,43 +158,50 @@ Inverts all color channels.
 ```typescript
 interface InvertOptions {
   image: MemoryImage;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `solarize(opt: SolarizeOptions): MemoryImage`
 
-Solarizes highlights or shadows.
+Solarizes highlights or shadows. `threshold` is on a 0-255 scale. This filter
+does not take a mask.
 
 ```typescript
 interface SolarizeOptions {
   image: MemoryImage;
-  threshold?: number;       // Threshold value
-  mode?: SolarizeMode;      // highlights or shadows
+  threshold: number;        // 0-255
+  mode?: SolarizeMode;      // highlights (default) or shadows
 }
 ```
 
 ### `monochrome(opt: MonochromeOptions): MemoryImage`
 
-Converts to black and white using a threshold.
+Maps luminance to a two-color gradient.
 
 ```typescript
 interface MonochromeOptions {
   image: MemoryImage;
   color?: Color;            // Color for "white" areas
-  threshold?: number;       // In normalized range (default: 0.5)
-  amount?: number;          // Blend amount (0-1)
+  amount?: number;          // Blend amount 0-1 (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `normalize(opt: NormalizeOptions): MemoryImage`
 
-Normalizes the image histogram to use the full dynamic range.
+Normalizes the image histogram to use the full dynamic range. Both `min` and
+`max` are required.
 
 ```typescript
 interface NormalizeOptions {
   image: MemoryImage;
-  min?: number;             // Target dark value (default: 0)
-  max?: number;             // Target bright value (default: maxChannelValue)
+  min: number;              // Target dark value
+  max: number;              // Target bright value
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -167,9 +212,11 @@ Thresholds based on luminance.
 ```typescript
 interface LuminanceThresholdOptions {
   image: MemoryImage;
-  threshold?: number;       // 0-1 luminance threshold
-  outputColor?: boolean;    // Output as black/white or keep original color
-  amount?: number;
+  threshold?: number;       // 0-1 luminance threshold (default: 0.5)
+  outputColor?: boolean;    // Keep the original color in the bright areas (default: false)
+  amount?: number;          // Blend amount (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -185,6 +232,9 @@ Applies Gaussian blur.
 interface GaussianBlurOptions {
   image: MemoryImage;
   radius: number;           // Blur radius in pixels
+  linearBlend?: boolean;    // Average in linear light
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -201,6 +251,7 @@ Applies a simple smoothing/blur filter.
 interface SmoothOptions {
   image: MemoryImage;
   weight: number;           // Smoothing strength (required)
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -208,14 +259,15 @@ interface SmoothOptions {
 
 ### `convolution(opt: ConvolutionOptions): MemoryImage`
 
-Applies a custom 3x3 or larger convolution kernel.
+Applies a custom 3x3 convolution kernel.
 
 ```typescript
 interface ConvolutionOptions {
   image: MemoryImage;
-  filter: number[];         // Flattened convolution kernel
-  div?: number;             // Divisor (default: sum of filter values)
-  offset?: number;          // Added to result
+  filter: number[];         // Flattened 3x3 convolution kernel
+  div?: number;             // Divisor (default: 1)
+  offset?: number;          // Added to result (default: 0)
+  amount?: number;          // Blend amount (default: 1)
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -238,6 +290,9 @@ Applies emboss effect.
 ```typescript
 interface EmbossOptions {
   image: MemoryImage;
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -248,7 +303,9 @@ Applies Sobel edge detection.
 ```typescript
 interface SobelOptions {
   image: MemoryImage;
-  amount?: number;          // Effect strength
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -259,7 +316,9 @@ Edge detection with glow effect.
 ```typescript
 interface EdgeGlowOptions {
   image: MemoryImage;
-  amount?: number;
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -274,9 +333,14 @@ Bulge/pinch distortion centered on a point.
 ```typescript
 interface BulgeDistortionOptions {
   image: MemoryImage;
-  center?: Point;           // Distortion center (default: image center)
-  radius?: number;          // Effect radius
-  scale?: number;           // Distortion strength (positive = bulge, negative = pinch)
+  centerX?: number;         // Default: image center
+  centerY?: number;
+  radius?: number;          // Default: half the smaller dimension
+  scale?: number;           // Strength, positive = bulge (default: 0.5)
+  interpolation?: Interpolation; // Default: nearest
+  linearBlend?: boolean;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -287,8 +351,12 @@ Stretch/shrink distortion.
 ```typescript
 interface StretchDistortionOptions {
   image: MemoryImage;
-  center?: Point;
-  amount?: number;
+  centerX?: number;         // Default: image center
+  centerY?: number;
+  interpolation?: Interpolation; // Default: nearest
+  linearBlend?: boolean;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -304,25 +372,60 @@ Adds noise to the image.
 interface NoiseOptions {
   image: MemoryImage;
   sigma: number;            // Noise strength
-  type?: NoiseType;         // gaussian, uniform, saltAndPepper, poisson, rice
-  seed?: number;            // Random seed for reproducibility
-  channels?: Channel[];     // Channels to affect (default: all)
+  type?: NoiseType;         // gaussian (default), uniform, saltAndPepper, poisson, rice
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `ditherImage(opt: DitherImageOptions): MemoryImage`
 
-Applies dithering to an image.
+Dithers the image and returns a **new palette-indexed** image. Error-diffusion
+kernels propagate quantization error to neighbors; ordered Bayer kernels use a
+fixed threshold matrix.
 
 ```typescript
-interface DitherImageOptions {
+interface DitherImageBayerOptions {
   image: MemoryImage;
-  kernel?: DitherKernel;   // Dither algorithm
-  serpentine?: boolean;      // Serpentine scan mode
+  quantizer?: Quantizer;    // Default: new NeuralQuantizer(image)
+  kernel?: DitherKernel;    // Default: bayer4x4
+  strength?: number;        // Bayer threshold strength (default: 1)
+}
+
+interface DitherImageOptions extends DitherImageBayerOptions {
+  kernel?: DitherKernel;    // Default: floydSteinberg
+  serpentine?: boolean;     // Overrides scanOrder with serpentine (default: false)
+  scanOrder?: DitherScanOrder; // Default: zigzag
 }
 ```
 
-→ See [[Enums Reference|Enums-Reference]] for `DitherKernel` values.
+```typescript
+import { Filter, DitherKernel } from 'image-in-browser';
+
+const indexed = Filter.ditherImage({ image, kernel: DitherKernel.floydSteinberg });
+```
+
+> [!NOTE]
+> `serpentine: true` takes precedence over `scanOrder`. The default scan order
+> is `DitherScanOrder.zigzag`, which spreads the error along both axes.
+
+### `ditherImageBayer(opt: DitherImageBayerOptions): MemoryImage`
+
+Dithers with an ordered Bayer matrix and returns a **new palette-indexed**
+image. The pattern is position-based, so it is deterministic and does not
+propagate error.
+
+```typescript
+import { Filter, DitherKernel } from 'image-in-browser';
+
+const indexed = Filter.ditherImageBayer({
+  image,
+  kernel: DitherKernel.bayer8x8,
+  strength: 1,
+});
+```
+
+→ See [[Enums Reference|Enums-Reference]] for `DitherKernel` and `DitherScanOrder` values.
 
 ---
 
@@ -335,10 +438,11 @@ Darkens image edges.
 ```typescript
 interface VignetteOptions {
   image: MemoryImage;
-  start?: number;           // Start radius (0-1, where vignette begins)
-  end?: number;             // End radius (0-1, where vignette is strongest)
-  amount?: number;          // Effect strength
+  start?: number;           // Start radius 0-1 (default: 0.3)
+  end?: number;             // End radius 0-1 (default: 0.85)
+  amount?: number;          // Effect strength (default: 0.9)
   color?: Color;            // Vignette color (default: black)
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -346,7 +450,7 @@ interface VignetteOptions {
 
 ### `dropShadow(opt: DropShadowOptions): MemoryImage`
 
-Adds a drop shadow to non-transparent pixels.
+Adds a drop shadow to non-transparent pixels. This filter does not take a mask.
 
 ```typescript
 interface DropShadowOptions {
@@ -354,19 +458,21 @@ interface DropShadowOptions {
   hShadow: number;          // Horizontal offset
   vShadow: number;          // Vertical offset
   blur: number;             // Shadow blur radius
-  shadowColor?: Color;      // Shadow color
+  shadowColor?: Color;      // Default: 50% black
 }
 ```
 
 ### `chromaticAberration(opt: ChromaticAberrationOptions): MemoryImage`
 
-Simulates chromatic aberration.
+Simulates chromatic aberration by shifting the red and blue channels in
+opposite directions.
 
 ```typescript
 interface ChromaticAberrationOptions {
   image: MemoryImage;
-  shift?: number;           // Pixel shift amount
-  direction?: number;       // Shift direction
+  shift?: number;           // Pixel shift (default: 5)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -377,7 +483,9 @@ Pencil sketch effect.
 ```typescript
 interface SketchOptions {
   image: MemoryImage;
-  amount?: number;
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -394,6 +502,10 @@ interface PixelateOptions {
   image: MemoryImage;
   size: number;             // Pixel block size
   mode?: PixelateMode;      // upperLeft (default) or average
+  amount?: number;          // Blend amount (default: 1)
+  linearBlend?: boolean;    // Average blocks in linear light
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -409,9 +521,12 @@ Pixelates into hexagons.
 ```typescript
 interface HexagonPixelateOptions {
   image: MemoryImage;
-  size?: number;            // Hexagon size
-  amount?: number;
-  channels?: Channel[];
+  centerX?: number;         // Grid origin in pixels (default: about 0.5)
+  centerY?: number;
+  size?: number;            // Hexagon size (default: 5)
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -422,9 +537,13 @@ CMYK-style halftone effect.
 ```typescript
 interface ColorHalftone {
   image: MemoryImage;
-  amount?: number;
-  radius?: number;
-  channels?: Channel[];
+  amount?: number;          // Effect strength (default: 1)
+  centerX?: number;         // Default: image center
+  centerY?: number;
+  angle?: number;           // Pattern angle (default: 1)
+  size?: number;            // Dot size (default: 5)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -435,9 +554,13 @@ Dot screen halftone effect.
 ```typescript
 interface DotScreenOptions {
   image: MemoryImage;
-  angle?: number;
-  size?: number;
-  center?: Point;
+  angle?: number;           // Pattern angle in degrees (default: 180)
+  size?: number;            // Dot size (default: 5.75)
+  centerX?: number;         // Default: image center
+  centerY?: number;
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -447,17 +570,20 @@ interface DotScreenOptions {
 
 ### `copyImageChannels(opt: CopyImageChannelsOptions): MemoryImage`
 
-Copies specific channels from source to destination.
+Copies selected channels of `from` into `image`, optionally scaling between
+different sizes.
 
 ```typescript
 interface CopyImageChannelsOptions {
   image: MemoryImage;       // Destination
   from: MemoryImage;        // Source
-  red?: boolean;
-  green?: boolean;
-  blue?: boolean;
-  alpha?: boolean;
-  scaled?: boolean;
+  red?: Channel;            // Source channel for the destination red (default: red)
+  green?: Channel;
+  blue?: Channel;
+  alpha?: Channel;
+  scaled?: boolean;         // Scale source coordinates to the destination (default: false)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -472,7 +598,10 @@ Billboard (spherical projection) effect.
 ```typescript
 interface BillboardOptions {
   image: MemoryImage;
-  amount?: number;
+  grid?: number;            // Grid size (default: 10)
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -483,67 +612,77 @@ Bleach bypass film look (desaturated, high contrast).
 ```typescript
 interface BleachBypassOptions {
   image: MemoryImage;
-  amount?: number;
+  amount?: number;          // Effect strength (default: 1)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `bumpToNormal(opt: BumpToNormalOptions): MemoryImage`
 
-Converts a heightmap/bump map to a normal map.
+Converts a heightmap/bump map to a normal map. Returns a **new** image and does
+not modify the input.
 
 ```typescript
 interface BumpToNormalOptions {
   image: MemoryImage;
-  strength?: number;
+  strength?: number;        // Default: 2
 }
 ```
 
 ### `colorOffset(opt: ColorOffsetOptions): MemoryImage`
 
-Offsets color channels.
+Offsets color channels by adding a constant.
 
 ```typescript
 interface ColorOffsetOptions {
   image: MemoryImage;
-  red?: Point;              // Offset for red channel
-  green?: Point;            // Offset for green channel
-  blue?: Point;             // Offset for blue channel
+  red?: number;             // Offset for red channel
+  green?: number;           // Offset for green channel
+  blue?: number;            // Offset for blue channel
+  alpha?: number;           // Offset for alpha channel
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `hdrToLdr(opt: HdrToLdrOptions): MemoryImage`
 
-Converts HDR image to LDR using tone mapping.
+Converts an HDR image to an 8-bit image using exposure and gamma. Returns a
+**new** image and does not modify the input. This filter does not take a mask.
 
 ```typescript
 interface HdrToLdrOptions {
   image: MemoryImage;
-  exposure?: number;
-  gamma?: number;
+  exposure?: number;        // Exposure level; omitted means simple clamping
 }
 ```
 
 ### `reinhardToneMap(opt: ReinhardToneMapOptions): MemoryImage`
 
-Reinhard tone mapping for HDR images.
+Reinhard tone mapping for HDR images, applied in place.
 
 ```typescript
 interface ReinhardToneMapOptions {
   image: MemoryImage;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `remapColors(opt: RemapColorsOptions): MemoryImage`
 
-Remaps colors through a mapping table.
+Remaps color channels from other channels of the same pixel.
 
 ```typescript
 interface RemapColorsOptions {
   image: MemoryImage;
-  red?: Map<number, number>;
-  green?: Map<number, number>;
-  blue?: Map<number, number>;
-  alpha?: Map<number, number>;
+  red?: Channel;            // Source channel for red (default: Channel.red)
+  green?: Channel;
+  blue?: Channel;
+  alpha?: Channel;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -554,17 +693,27 @@ Equalizes the image histogram.
 ```typescript
 interface HistogramEqualizationOptions {
   image: MemoryImage;
-  mode?: HistogramEqualizeMode;  // grayscale or color
+  mode?: HistogramEqualizeMode;  // grayscale (default) or color
+  outputRangeMin?: number;       // Default: 0
+  outputRangeMax?: number;       // Default: maxChannelValue
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
 ### `histogramStretch(opt: HistogramStretchOptions): MemoryImage`
 
-Stretches the histogram.
+Stretches the histogram, optionally clipping a ratio from both ends.
 
 ```typescript
 interface HistogramStretchOptions {
   image: MemoryImage;
+  mode?: HistogramEqualizeMode;  // grayscale (default) or color
+  outputRangeMin?: number;       // Default: 0
+  outputRangeMax?: number;       // Default: maxChannelValue
+  stretchClipRatio?: number;     // Clip ratio from both ends (default: 0.015)
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
@@ -572,28 +721,61 @@ interface HistogramStretchOptions {
 
 ## Quantize
 
+### `quantize(opt: QuantizeOptions): MemoryImage`
+
+Reduces the image to a palette. Returns a **new palette-indexed** image and does
+not modify the input.
+
 ```typescript
 interface QuantizeOptions {
   image: MemoryImage;
-  numberOfColors?: number;
-  method?: QuantizeMethod;
-  dither?: DitherKernel;
-  serpentine?: boolean;
+  numberOfColors?: number;       // Default: 256
+  method?: QuantizeMethod;       // Default: neuralNet
+  dither?: DitherKernel;         // Default: none
+  ditherSerpentine?: boolean;    // Default: false
+  ditherScanOrder?: DitherScanOrder;
+  ditherStrength?: number;       // Default: 1
 }
 ```
+
+```typescript
+import { Filter, QuantizeMethod, DitherKernel } from 'image-in-browser';
+
+const indexed = Filter.quantize({
+  image,
+  numberOfColors: 64,
+  method: QuantizeMethod.octree,
+  dither: DitherKernel.floydSteinberg,
+});
+```
+
+`quantize` is implemented on top of `ditherImage`. The `binary` method uses
+`BinaryQuantizer`; a color count below 4 uses `OctreeQuantizer`.
 
 ---
 
 ## Separable Convolution
 
+### `separableConvolution(opt: SeparableConvolutionOptions): MemoryImage`
+
 ```typescript
 interface SeparableConvolutionOptions {
   image: MemoryImage;
   kernel: SeparableKernel;
+  linearBlend?: boolean;
+  maskChannel?: Channel;
+  mask?: MemoryImage;
 }
 ```
 
-→ See [[Enums Reference|Enums-Reference]] for related enums.
+→ See [[Enums Reference|Enums-Reference]] for related enums and [[Quantizers|Quantizers]] for the quantizer implementations.
+
+## Related Pages
+
+- [[Drawing|Drawing]] -- 2D primitives and compositing.
+- [[Transform|Transform]] -- Crop, resize, rotate and canvas operations.
+- [[Linear Light|Linear-Light]] -- Why `linearBlend` changes averaging.
+- [[Quantizers|Quantizers]] -- Quantizer implementations behind `quantize`.
 
 ---
 

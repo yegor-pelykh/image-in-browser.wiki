@@ -49,7 +49,7 @@ interface Color {
 | Property | Type | Description |
 |----------|------|-------------|
 | `format` | `Format` | Pixel data format (e.g. `Format.uint8`) |
-| `length` | `number` | Number of channels (3 or 4) |
+| `length` | `number` | Number of channels (1-4) |
 | `maxChannelValue` | `number` | Maximum channel value in native range |
 | `maxIndexValue` | `number` | Maximum palette index value |
 | `isLdrFormat` | `boolean` | True for uint1-uint8 formats |
@@ -379,6 +379,13 @@ enum FrameType {
 ```
 
 Used to mark the type of frame in multi-frame images (GIF, APNG, WebP, TIFF).
+
+## Related Pages
+
+- [[MemoryImage|MemoryImage]] -- The central image type built on these interfaces.
+- [[Pixel|Pixel]] -- Pixel access and iteration.
+- [[Palette|Palette]] -- Indexed color tables.
+- [[Color|Color]] -- Color values across all pixel formats.
 
 ---
 

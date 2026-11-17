@@ -21,6 +21,9 @@ input.addEventListener('change', async () => {
 });
 ```
 
+Pass `frameIndex: 0` if you only need the first frame of an animation and want
+to skip decoding the rest.
+
 ---
 
 ## 2. Fetch and Decode from a URL
@@ -39,8 +42,11 @@ async function loadImage(url, mimeType) {
 
 ## 3. Display Image in Browser Canvas
 
+`ImageData` needs 4-channel RGBA bytes. Ask `getBytes` for that order; it will
+convert 1-, 2- or 3-channel images when needed.
+
 ```typescript
-import { Format } from 'image-in-browser';
+import { ChannelOrder, Format } from 'image-in-browser';
 
 function imageToCanvas(image, canvas) {
   const ctx = canvas.getContext('2d');
@@ -48,7 +54,7 @@ function imageToCanvas(image, canvas) {
   canvas.height = image.height;
   const uint8 = image.format === Format.uint8
     ? image : image.convert({ format: Format.uint8 });
-  const pixels = uint8.getBytes();
+  const pixels = uint8.getBytes({ order: ChannelOrder.rgba });
   const imgData = new ImageData(
     new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
     uint8.width, uint8.height
@@ -61,13 +67,17 @@ function imageToCanvas(image, canvas) {
 
 ## 4. Create a Thumbnail
 
+`decodeJpg` can decode at 1/8 scale, which is much faster than decoding the full
+image and resizing it.
+
 ```typescript
 import {
   decodeJpg, Transform, encodeJpg, Interpolation
 } from 'image-in-browser';
 
 function createThumbnail(bytes, size) {
-  const img = decodeJpg({ data: bytes });
+  const img = decodeJpg({ data: bytes, scale: 8 });
+  if (!img) throw new Error('Decode failed');
   const thumb = Transform.copyResizeCropSquare({
     image: img, size, interpolation: Interpolation.cubic
   });
@@ -84,7 +94,7 @@ import { Filter, ColorRgba8 } from 'image-in-browser';
 
 function applyFilter(image) {
   Filter.sepia({ image, amount: 0.15 });
-  Filter.adjustColor({ image, contrast: 1.1, brightness: 0.05, saturation: 1.2 });
+  Filter.adjustColor({ image, contrast: 1.1, brightness: 1.05, saturation: 1.2 });
   Filter.vignette({
     image, start: 0.5, end: 0.9, amount: 0.4,
     color: new ColorRgba8(0, 0, 0, 255)
@@ -97,19 +107,24 @@ function applyFilter(image) {
 ## 6. Watermark with Compositing
 
 ```typescript
-import { Draw, Point, BlendMode } from 'image-in-browser';
+import { Draw, BlendMode } from 'image-in-browser';
 
 function addWatermark(background, watermark) {
   const x = background.width - watermark.width - 10;
   const y = background.height - watermark.height - 10;
   Draw.compositeImage({
-    image: background,
-    composite: watermark,
-    pos: new Point(x, y),
+    dst: background,
+    src: watermark,
+    dstX: x,
+    dstY: y,
     blend: BlendMode.alpha,
+    linearBlend: true,
   });
 }
 ```
+
+`linearBlend: true` keeps thin or soft watermark edges from looking dark; see
+[[Linear Light|Linear-Light]] for what changes and where else it applies.
 
 ---
 
@@ -126,6 +141,9 @@ function convertImage(inputBytes, outputMime) {
 // PNG to WebP, JPEG to PNG, etc.
 ```
 
+`encodeImageByMimeType` uses format defaults. For lossy WebP, call `encodeWebP`
+directly so you can pass `lossless: false` and `quality`.
+
 ---
 
 ## 8. Process Animated GIF
@@ -138,7 +156,7 @@ function processGif(gifBytes) {
   for (const frame of image.frames) {
     Filter.grayscale({ image: frame });
   }
-  return encodeGif({ image, repeat: 0, samplingFactor: 10 });
+  return encodeGif({ image, repeat: 0, numColors: 128 });
 }
 ```
 
@@ -147,21 +165,26 @@ function processGif(gifBytes) {
 ## 9. Create Spritesheet
 
 ```typescript
-import { MemoryImage, Rectangle, Draw, ColorRgba8 } from 'image-in-browser';
+import { MemoryImage, Draw, Point } from 'image-in-browser';
 
 function createSpritesheet(images, cols) {
   const tileW = Math.max(...images.map(i => i.width));
   const tileH = Math.max(...images.map(i => i.height));
   const rows = Math.ceil(images.length / cols);
-  const sheet = new MemoryImage({ width: cols * tileW, height: rows * tileH });
+  const sheet = new MemoryImage({
+    width: cols * tileW,
+    height: rows * tileH,
+    numChannels: 4,
+  });
 
   images.forEach((img, i) => {
     const col = i % cols;
     const row = Math.floor(i / cols);
     Draw.compositeImage({
-      image: sheet,
-      composite: img,
-      pos: new Point(col * tileW, row * tileH),
+      dst: sheet,
+      src: img,
+      dstX: col * tileW,
+      dstY: row * tileH,
     });
   });
   return sheet;
@@ -186,12 +209,19 @@ function edgeDetect(jpgBytes) {
 
 ## 11. Pixelate for Privacy
 
+`MemoryImage.getRange` is an iterator, not an image. Crop the region, pixelate
+it, and composite it back.
+
 ```typescript
-import { Filter, PixelateMode } from 'image-in-browser';
+import { Transform, Filter, Draw, Rectangle, PixelateMode } from 'image-in-browser';
 
 function censorRegion(image, x, y, w, h, blockSize) {
-  const region = image.getRange(x, y, w, h);
+  const region = Transform.copyCrop({
+    image,
+    rect: Rectangle.fromXYWH(x, y, w, h),
+  });
   Filter.pixelate({ image: region, size: blockSize, mode: PixelateMode.average });
+  Draw.compositeImage({ dst: image, src: region, dstX: x, dstY: y });
 }
 ```
 
@@ -217,11 +247,18 @@ function addShadow(image) {
 
 ## 13. Dithering for GIF
 
+`Filter.ditherImage` returns a new palette-indexed image, so use its result.
+
 ```typescript
-import { Filter, DitherKernel } from 'image-in-browser';
+import { Filter, encodeGif, DitherKernel, DitherScanOrder } from 'image-in-browser';
 
 function prepareForGif(image) {
-  Filter.ditherImage({ image, kernel: DitherKernel.floydSteinberg });
+  const indexed = Filter.ditherImage({
+    image,
+    kernel: DitherKernel.floydSteinberg,
+    scanOrder: DitherScanOrder.zigzag,
+  });
+  return encodeGif({ image: indexed, numColors: 256 });
 }
 ```
 
@@ -232,8 +269,11 @@ function prepareForGif(image) {
 ```typescript
 import { Filter } from 'image-in-browser';
 
-// Convert float32/float64 HDR image to viewable LDR
+// Tone map in place
 Filter.reinhardToneMap({ image });
+
+// Or produce a new 8-bit image with exposure and gamma
+const ldr = Filter.hdrToLdr({ image, exposure: 1.5 });
 ```
 
 ---
@@ -241,26 +281,22 @@ Filter.reinhardToneMap({ image });
 ## 15. Read EXIF Camera Info
 
 ```typescript
-import { decodeJpgExif, ExifImageTags } from 'image-in-browser';
+import { decodeJpgExif } from 'image-in-browser';
 
 function readCameraInfo(jpgBytes) {
   const exif = decodeJpgExif({ data: jpgBytes });
   if (!exif) return null;
 
-  const getTagValue = (tagId) => {
-    const val = exif.imageIfd.get(tagId);
-    return val ? val.toInt() : null;
-  };
-
   return {
-    make: exif.imageIfd.get(0x010f)?.toString() ?? 'Unknown',
-    model: exif.imageIfd.get(0x0110)?.toString() ?? 'Unknown',
-    iso: getTagValue(0x8827),
-    aperture: getTagValue(0x9202),
-    shutterSpeed: getTagValue(0x9201),
+    make: exif.imageIfd.make ?? 'Unknown',
+    model: exif.imageIfd.model ?? 'Unknown',
+    orientation: exif.imageIfd.orientation,
+    iso: exif.exifIfd.get(0x8827)?.toInt() ?? null,
   };
 }
 ```
+
+See [[EXIF Metadata|EXIF]] for the full tag API and injection utilities.
 
 ---
 
@@ -270,7 +306,7 @@ function readCameraInfo(jpgBytes) {
 import { Transform, TrimSide } from 'image-in-browser';
 
 function autoCrop(image) {
-  Transform.trim({ image, sides: TrimSide.all });
+  Transform.trim({ image, sides: TrimSide.all, fuzzy: 0.05, padding: 2 });
 }
 ```
 
@@ -305,14 +341,16 @@ function retroLook(image) {
 ## 19. Bulge Distortion
 
 ```typescript
-import { Filter, Point } from 'image-in-browser';
+import { Filter, Interpolation } from 'image-in-browser';
 
 function fisheye(image) {
   Filter.bulgeDistortion({
     image,
-    center: new Point(image.width / 2, image.height / 2),
+    centerX: image.width / 2,
+    centerY: image.height / 2,
     radius: Math.min(image.width, image.height) / 2,
     scale: 0.5,
+    interpolation: Interpolation.linear,
   });
 }
 ```
@@ -328,8 +366,8 @@ import {
 
 async function fullPipeline(inputBytes) {
   let image = decodeJpg({ data: inputBytes });
-  Filter.adjustColor({ image, brightness: 0.1, saturation: 1.3 });
-  Filter.gaussianBlur({ image, radius: 0.5 });
+  Filter.adjustColor({ image, brightness: 1.1, saturation: 1.3 });
+  Filter.gaussianBlur({ image, radius: 0.5, linearBlend: true });
   image = Transform.copyResize({
     image, width: 1200, maintainAspect: true, interpolation: Interpolation.cubic,
   });
@@ -337,6 +375,48 @@ async function fullPipeline(inputBytes) {
   return encodePng({ image: hdr, level: 9 });
 }
 ```
+
+---
+
+## 21. Encode a Windows Cursor
+
+```typescript
+import { CurEncoder, Point } from 'image-in-browser';
+
+const encoder = new CurEncoder(new Map([[0, new Point(16, 16)]]));
+const curBytes = encoder.encode({ image: cursor });
+```
+
+---
+
+## 22. Limit Decoder Memory
+
+```typescript
+import { decodePng, setDefaultMaxPixels, LibError, PngDecoder } from 'image-in-browser';
+
+// Global default
+setDefaultMaxPixels(1 << 26);
+
+try {
+  const image = decodePng({ data: pngBytes });
+  // Or with a per-call limit:
+  const small = new PngDecoder(1 << 24).decode({ bytes: pngBytes });
+} catch (e) {
+  if (e instanceof LibError) {
+    console.error('Image rejected:', e.message);
+  }
+}
+```
+
+See [[Decoding Limits & Errors|Decoding-Limits]] for per-decoder limits and the
+error contract.
+
+## Related Pages
+
+- [[Getting Started|Getting-Started]] -- Installation and the first steps.
+- [[Filters|Filters]] -- The full filter API used in the recipes.
+- [[Transform|Transform]] -- Geometric operations used in the recipes.
+- [[Decoding Limits & Errors|Decoding-Limits]] -- Rejecting oversized or malformed input.
 
 ---
 

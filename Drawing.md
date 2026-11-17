@@ -1,6 +1,6 @@
 # Drawing
 
-The `Draw` abstract class provides static methods for drawing 2D primitives on `MemoryImage` instances. All operations support configurable blend modes, alpha channels, and optional masking.
+The `Draw` abstract class provides static methods for drawing 2D primitives on `MemoryImage` instances. All operations support configurable blend modes, alpha channels, optional linear-light blending, and masking. Drawing methods modify the image in place and return it, except `maskFlood`, which returns a `Uint8Array` mask. `compositeImage` expands a paletted destination to full color, in which case it returns a new, non-indexed image.
 
 ---
 
@@ -60,13 +60,16 @@ enum CircleQuadrant {
 }
 ```
 
-Bitmask flags for selecting which quadrants of a circle to draw.
+Bitmask flags for selecting which quadrants of a circle to draw. The enum is
+exported, but the public `Draw.drawCircle`/`fillCircle` options do not currently
+expose it; it is used internally by the antialiased circle routine.
 
 ---
 
 ## Draw Methods
 
-All methods return `MemoryImage` (the same image, for chaining).
+All methods return `MemoryImage` (the same image, for chaining), except
+`maskFlood`, which returns a `Uint8Array`.
 
 ### `drawLine(opt: DrawLineOptions): MemoryImage`
 
@@ -80,6 +83,7 @@ interface DrawLineOptions {
   antialias?: boolean;
   thickness?: number;
   blend?: BlendMode;
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -88,7 +92,7 @@ interface DrawLineOptions {
 #### Example
 
 ```typescript
-import { Draw, Point, Line, ColorRgba8 } from 'image-in-browser';
+import { Draw, Line, ColorRgba8 } from 'image-in-browser';
 
 Draw.drawLine({
   image,
@@ -103,7 +107,8 @@ Draw.drawLine({
 
 ### `drawCircle(opt: DrawCircleOptions): MemoryImage`
 
-Draws the outline of a circle.
+Draws the outline of a circle. The outline is one pixel wide; there is no
+`thickness` option.
 
 ```typescript
 interface DrawCircleOptions {
@@ -113,6 +118,7 @@ interface DrawCircleOptions {
   color: Color;
   antialias?: boolean;
   blend?: BlendMode;
+  linearBlend?: boolean;
   mask?: MemoryImage;
   maskChannel?: Channel;
 }
@@ -162,6 +168,7 @@ interface DrawPolygonOptions {
   antialias?: boolean;
   thickness?: number;
   blend?: BlendMode;
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -180,7 +187,8 @@ Draw.drawPolygon({ image, vertices: triangle, color: red });
 
 ### `drawRect(opt: DrawRectOptions): MemoryImage`
 
-Draws a rectangle outline.
+Draws a rectangle outline. Rounded corners are supported, but the outline is
+not antialiased.
 
 ```typescript
 interface DrawRectOptions {
@@ -190,6 +198,7 @@ interface DrawRectOptions {
   thickness?: number;
   radius?: number;         // Rounded corners radius
   blend?: BlendMode;
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -234,6 +243,7 @@ interface FillCircleOptions {
   color: Color;
   antialias?: boolean;
   blend?: BlendMode;
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -250,8 +260,8 @@ interface FillFloodOptions {
   image: MemoryImage;
   start: Point;            // Starting point for the flood fill
   color: Color;
-  threshold?: number;
-  compareAlpha?: boolean;
+  threshold?: number;      // Color distance threshold (default: 0)
+  compareAlpha?: boolean;  // Default: false
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -269,6 +279,7 @@ interface FillPolygonOptions {
   vertices: Point[];
   color: Color;
   blend?: BlendMode;
+  linearBlend?: boolean;
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -278,15 +289,16 @@ interface FillPolygonOptions {
 
 ### `fillRect(opt: FillRectOptions): MemoryImage`
 
-Fills a rectangle.
+Fills a rectangle. Rounded corners are supported, but there is no antialias
+option.
 
 ```typescript
 interface FillRectOptions {
   image: MemoryImage;
   rect: Rectangle;
   color: Color;
-  radius?: number;       // Rounded corners radius
-  alphaBlend?: boolean;  // Use alpha blending
+  radius?: number;       // Rounded corners radius (default: 0)
+  alphaBlend?: boolean;  // Default: true
   mask?: MemoryImage;
   maskChannel?: Channel;
 }
@@ -298,7 +310,6 @@ Draw.fillRect({
   rect: new Rectangle(50, 50, 200, 150),
   color: new ColorRgba8(0, 0, 255, 128),  // semi-transparent blue
   radius: 12,
-  antialias: true,
 });
 ```
 
@@ -306,7 +317,9 @@ Draw.fillRect({
 
 ### `compositeImage(opt: CompositeImageOptions): MemoryImage`
 
-Composites one image onto another with full region control.
+Composites one image onto another with full region control. If the source and
+destination rectangles differ in size, the source fragment is stretched or
+shrunk.
 
 ```typescript
 interface CompositeImageOptions {
@@ -314,12 +327,12 @@ interface CompositeImageOptions {
   src: MemoryImage;          // Source image to overlay
   dstX?: number;            // Dest x offset (default: 0)
   dstY?: number;            // Dest y offset (default: 0)
-  dstW?: number;            // Dest width (default: src width)
-  dstH?: number;            // Dest height (default: src height)
+  dstW?: number;            // Dest width
+  dstH?: number;            // Dest height
   srcX?: number;            // Source x offset (default: 0)
   srcY?: number;            // Source y offset (default: 0)
-  srcW?: number;            // Source width (default: full)
-  srcH?: number;            // Source height (default: full)
+  srcW?: number;            // Source width (default: src width)
+  srcH?: number;            // Source height (default: src height)
   blend?: BlendMode;
   linearBlend?: boolean;
   center?: boolean;         // Center src in dst
@@ -340,33 +353,41 @@ Draw.compositeImage({
 
 ---
 
-### `maskFlood(opt: MaskFloodOptions): MemoryImage`
+### `maskFlood(opt: MaskFloodOptions): Uint8Array`
 
-Flood-fills a mask channel from a starting point.
+Creates a mask of the 4-connected shape containing `start`. Returns one byte per
+pixel: `fillValue` inside the shape and `0` outside. The image is not modified.
 
 ```typescript
 interface MaskFloodOptions {
   image: MemoryImage;
   start: Point;             // Starting point for the flood fill
-  threshold?: number;
-  compareAlpha?: boolean;
-  fillValue?: number;       // Value to fill the mask with
+  threshold?: number;       // Color distance threshold (default: 0)
+  compareAlpha?: boolean;   // Default: false
+  fillValue?: number;       // Value inside the mask (default: 255)
 }
+```
+
+```typescript
+const mask = Draw.maskFlood({ image, start: new Point(10, 10) });
 ```
 
 ---
 
 ## Common Option Pattern
 
-All drawing options share these optional parameters:
+Most drawing options share these optional parameters:
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `blend` | `BlendMode` | `alpha` | Blend mode for compositing |
+| `linearBlend` | `boolean` | `false` | Blend partly transparent pixels as linear light |
 | `mask` | `MemoryImage` | -- | Image used as a mask |
 | `maskChannel` | `Channel` | `luminance` | Channel of the mask to use |
 
-When a `mask` is provided, drawing only affects pixels where the mask channel is non-zero.
+`fill`, `fillRect` and `maskFlood` do not blend and have no `blend`/`linearBlend`
+options. When a `mask` is provided, drawing only affects pixels where the mask
+channel is non-zero. See [[Linear Light|Linear-Light]] for `linearBlend`.
 
 ---
 
@@ -407,7 +428,6 @@ Draw.drawCircle({
   center: new Point(100, 100),
   radius: 60,
   color: red,
-  thickness: 3,
 });
 
 // Semi-transparent blue rectangle
@@ -435,6 +455,13 @@ Draw.compositeImage({
   blend: BlendMode.alpha,
 });
 ```
+
+## Related Pages
+
+- [[Filters|Filters]] -- In-place and returning image effects.
+- [[Transform|Transform]] -- Crop, resize, rotate, flip and trim.
+- [[Linear Light|Linear-Light]] -- What `linearBlend` changes in drawing.
+- [[MemoryImage|MemoryImage]] -- Pixel storage and coordinate helpers.
 
 ---
 

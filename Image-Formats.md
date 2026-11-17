@@ -33,14 +33,15 @@ enum ImageFormat {
 | **BMP** | Yes | Yes | No | 32-bit RGBA | 32 bpp |
 | **GIF** | Yes | Yes | Yes | 1-bit binary | 8-bit indexed |
 | **ICO** | Yes | Yes | No | Full 32-bit | 32 bpp |
+| **CUR** | No | Yes | No | Full 32-bit | 32 bpp |
 | **JPEG** | Yes | Yes | No | No | 8-bit (12-bit extended) |
 | **PNG** | Yes | Yes | Yes (APNG) | 8/16-bit | 16-bit/channel |
 | **PNM** | Yes | No | No | No | 16-bit/channel |
 | **PSD** | Yes | No | No | Full alpha | 32-bit/channel |
 | **PVR** | Yes | Yes | No | Per format | Varies |
 | **TGA** | Yes | Yes | No | 8-bit | 32 bpp |
-| **TIFF** | Yes | Yes | Multi-page | Full alpha | 32-bit/channel |
-| **WebP** | Yes | Yes (lossless) | Yes | 8-bit | 8-bit |
+| **TIFF** | Yes | Yes | Multi-page decode | Full alpha | 32-bit/channel |
+| **WebP** | Yes | Yes (lossless + lossy) | Yes | 8-bit | 8-bit |
 
 ---
 
@@ -78,6 +79,11 @@ enum ImageFormat {
 | TIFF | `.tif`, `.tiff` |
 | WebP | `.webp` |
 
+> [!NOTE]
+> `.cur` resolves to the ICO codecs: `findEncoderForNamedImage` returns
+> `CurEncoder`, while `findDecoderForNamedImage` returns `IcoDecoder`, which
+> rejects CUR containers (CUR decoding is not supported).
+
 ---
 
 ## Format-Specific Feature Details
@@ -93,7 +99,7 @@ enum ImageFormat {
 - RLE4/RLE8 compression decompression
 - Bitfield masks (`BmpInfo.redMask`, `greenMask`, `blueMask`, `alphaMask`) for 16/32 bpp
 - Can read JPEG/PNG compressed BMPs (BI_JPEG, BI_PNG)
-- Encoder produces uncompressed 24/32 bpp BMPs
+- Encoder produces uncompressed indexed (1/4/8 bpp), 24-bit RGB and 32-bit RGBA BMPs; 24/32-bit output uses bitfields, and alpha is kept only in 32-bit output
 
 ### GIF
 
@@ -111,13 +117,15 @@ enum ImageFormat {
 ### ICO (Windows Icon / Cursor)
 
 **Decoder:** `IcoDecoder` 
-**Encoder:** `IcoEncoder`
-**Additional methods:** `decodeImageLargest()` on `IcoDecoder`, `encodeImages()` on `IcoEncoder`
+**Encoders:** `IcoEncoder` (`.ico`), `CurEncoder` (`.cur`)
+**Additional methods:** `decodeImageLargest()` on `IcoDecoder`, `encodeImages()` on both encoders
 **Key types:** `IcoType.ico` (1), `IcoType.cur` (2), `IcoInfo`, `IcoInfoImage`, `IcoBmpInfo`
 
 - Multiple images in one file (16x16, 32x32, 48x48, 256x256)
-- CUR cursor files with hotspot support
-- BMP and PNG payload support
+- Sizes are limited to 256x256
+- Encoders store each image as a PNG payload
+- `CurEncoder` writes CUR containers with per-image hot spots
+- CUR files are **encode-only**: `IcoInfo.read` rejects `IcoType.cur`
 - `IcoBmpInfo extends BmpInfo` with corrected height (ICO BMP stores doubled height)
 
 ### JPEG
@@ -130,7 +138,9 @@ enum ImageFormat {
 - 4:4:4, 4:2:2, 4:2:0 chroma subsampling
 - YCbCr, RGB, CMYK, and grayscale color spaces
 - 8-bit and 12-bit precision
-- EXIF extraction via `JpegUtils.decodeExif`
+- Scaled decoding at 1/2, 1/4 or 1/8 size via `decodeJpg({ scale })` or `JpegDecoder`
+- ICC profile reading and writing (APP2 segments; see [[ICC Profiles|ICC-Profiles]])
+- EXIF extraction via `JpegUtils.decodeExif` (see [[EXIF Metadata|EXIF]])
 - EXIF injection via `JpegUtils.injectExif`
 
 → See [[JPEG Internals|JPEG-Internals]] for codec internals.
@@ -146,7 +156,7 @@ enum ImageFormat {
 - Interlaced (Adam7) decoding
 - Full APNG (animated PNG) support with frame blending and disposal
 - tEXt/zTXt/iTXt metadata text chunks
-- ICC profile embedding (iCCP chunk)
+- ICC profile embedding (iCCP chunk; see [[ICC Profiles|ICC-Profiles]])
 - CICP color data (cICP chunk) for HDR/wide-gamut
 - Physical pixel dimensions (pHYs chunk)
 
@@ -173,6 +183,9 @@ enum ImageFormat {
 - Layer effects: drop shadow, inner shadow, bevel, inner/outer glow, solid fill
 - Image resource blocks (8BIM)
 - 27 Photoshop blend mode FourCC codes
+- `PsdDecoder(maxPixels)` limits the image and every layer (see
+  [[Decoding Limits & Errors|Decoding-Limits]]); malformed data claiming more
+  than its bytes can hold is rejected
 
 → See [[PSD Format Internals|PSD-Format]] for full PSD API.
 
@@ -183,7 +196,6 @@ enum ImageFormat {
 **Formats:** `PvrFormat.auto`, `rgb2`, `rgba2`, `rgb4`, `rgba4`
 
 - PVRTC 2bpp and 4bpp (RGB and RGBA)
-- ETC1, ETC2, DXT1-DXT5 support via decoder
 - `Pvr2Info` / `Pvr3Info` / `PvrAppleInfo` container parsing
 - Mipmap chain support
 
@@ -194,10 +206,11 @@ enum ImageFormat {
 
 - `TgaImageType`: `none`, `palette`, `rgb`, `gray`, `paletteRle`, `rgbRle`, `grayRle`
 - Color-mapped (paletted), true-color, and grayscale
-- RLE compression
-- 8, 16, 24, 32 bpp
+- RLE compression (decode)
+- 8, 16, 24, 32 bpp (decode)
 - Bottom-up and top-down screen origin
 - Color map support
+- Encoder writes only uncompressed 24-bit RGB or 32-bit RGBA (grayscale is widened, palettes are expanded)
 
 ### TIFF (Tagged Image File Format)
 
@@ -205,7 +218,7 @@ enum ImageFormat {
 **Encoder:** `TiffEncoder`
 **Compression:** 23 compression types including `none`, `lzw`, `deflate`, `packBits`, `ccittFax3`, `ccittFax4`, `jpeg`, `jp2000`
 
-- Multi-page/multi-frame TIFF
+- Multi-page/multi-frame TIFF decoding; the encoder writes a single uncompressed page
 - Both big-endian (MM) and little-endian (II) byte order
 - Tiled and stripped image organization
 - All photometric interpretations: grayscale, RGB, palette, CMYK, YCbCr, CIE Lab, ICC Lab
@@ -220,14 +233,15 @@ enum ImageFormat {
 ### WebP
 
 **Decoder:** `WebPDecoder`
-**Encoder:** `WebPEncoder` (lossless only)
+**Encoder:** `WebPEncoder` (lossless and lossy)
 
 - `WebPFormat`: `undefined`, `lossy`, `lossless`, `animated`
+- Lossless VP8L encoding is the default; set `lossless: false` for VP8 lossy encoding with `quality`, `method` and `alphaQuality`
 - VP8 lossy: intra prediction, DCT/WHT transform, loop filter, segmentation
 - VP8L lossless: LZ77 back-references, Huffman coding, color cache, predictor/subtract-green/cross-color/color-indexing transforms
-- Separate alpha channel (VP8L-compressed or uncompressed)
+- Separate alpha channel (VP8L-compressed, lossy ALPH, or uncompressed)
 - Animated WebP (ANIM/ANMF chunks)
-- ICC profile, EXIF, XMP metadata embedded in RIFF chunks
+- ICC profile and EXIF metadata embedded in RIFF chunks (see [[ICC Profiles|ICC-Profiles]] and [[EXIF Metadata|EXIF]]; the reader also exposes XMP)
 
 → See [[WebP Internals|WebP-Internals]] for full VP8/VP8L API.
 
@@ -245,9 +259,9 @@ enum ImageFormat {
 | PNM | None (raw) or ASCII | Read-only |
 | PSD | None or PackBits RLE | Read-only |
 | PVR | PVRTC, ETC, DXT | GPU texture formats |
-| TGA | None or RLE | Encoder: both available |
-| TIFF | None, LZW, Deflate, PackBits, CCITT Fax 3/4, JPEG, JPEG 2000, +16 more | Encoder: basic |
-| WebP | VP8 (lossy), VP8L (lossless) | Encoder: lossless only |
+| TGA | None or RLE | Encoder: uncompressed 24/32-bit only |
+| TIFF | None, LZW, Deflate, PackBits, CCITT Fax 3/4, JPEG, JPEG 2000, +16 more | Encoder: uncompressed single page |
+| WebP | VP8 (lossy), VP8L (lossless) | Encoder: both, lossless by default |
 
 ---
 
@@ -259,6 +273,25 @@ enum ImageFormat {
 | PNG (APNG) | acTL + fcTL + fdAT chunks | Yes (3 modes) | Yes (source/over) | Yes (repeat) |
 | WebP | ANIM + ANMF chunks | Yes | Yes | Yes (loopCount) |
 | TIFF | Multiple IFDs (pages) | N/A (pages) | N/A | N/A |
+
+---
+
+## Decoding Limits
+
+Every decoder checks dimensions before allocating pixels. The default limit is
+`defaultMaxPixels` (`1 << 28`, i.e. 16384 x 16384); change it with
+`setDefaultMaxPixels`, or pass `maxPixels` to a decoder constructor. Animated
+frames share the budget (`PixelBudget`). A value `<= 0` disables the limit.
+JPEG can additionally be decoded at 1/2, 1/4 or 1/8 scale.
+
+```typescript
+import { decodeJpg, setDefaultMaxPixels } from 'image-in-browser';
+
+setDefaultMaxPixels(1 << 26);
+const thumb = decodeJpg({ data: jpgBytes, scale: 8 });
+```
+
+See [[Decoding Limits & Errors|Decoding-Limits]] for the full contract.
 
 ---
 
@@ -315,13 +348,21 @@ import {
 const jpgEncoded = encodeJpg({ image, quality: 85 });
 const pngEncoded = encodePng({ image, level: 9 });
 const gifEncoded = encodeGif({ image, repeat: 0 });
-const webpEncoded = encodeWebP({ image });
+const webpLossless = encodeWebP({ image });
+const webpLossy = encodeWebP({ image, lossless: false, quality: 75 });
 const bmpEncoded = encodeBmp({ image });
 const tgaEncoded = encodeTga({ image });
 const tiffEncoded = encodeTiff({ image });
 const icoEncoded = encodeIco({ image });
 const pvrEncoded = encodePvr({ image });
 ```
+
+## Related Pages
+
+- [[Decoders & Encoders|Decoders-and-Encoders]] -- Per-format codec classes.
+- [[Decoding Limits & Errors|Decoding-Limits]] -- Size limits and malformed-data behavior.
+- [[ICC Profiles|ICC-Profiles]] -- ICC storage in JPEG, PNG and WebP.
+- [[EXIF Metadata|EXIF]] -- EXIF storage and injection.
 
 ---
 

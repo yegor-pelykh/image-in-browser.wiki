@@ -209,7 +209,7 @@ Returns the encoder by filename extension.
 |---------|-------------|
 | `Encoder \| undefined` | Encoder for the format |
 
-Supports: `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.tif`, `.tiff`, `.bmp`, `.ico`, `.cur`, `.tga`, `.pvr`.
+Supports: `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.tif`, `.tiff`, `.bmp`, `.ico`, `.cur`, `.tga`, `.pvr`. A `.cur` filename returns a `CurEncoder`, which writes the same container as ICO but with a `type` of 2 and hot spots.
 
 ```typescript
 import { findEncoderForNamedImage } from 'image-in-browser';
@@ -229,10 +229,12 @@ Convenience functions that auto-detect formats and perform one-step decode/encod
 
 Auto-detect format and decode. Uses `findDecoderForData` internally.
 
+All frames of an animated image are decoded by default, each the size of the whole image. Pass `frameIndex` to decode only one frame and save time and memory.
+
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `TypedArray` | **Yes** | -- | Image file bytes |
-| `frameIndex` | `number` | No | `0` | Which frame to decode (for animations) |
+| `frameIndex` | `number` | No | all frames | Which frame to decode (for animations) |
 | `largest` | `boolean` | No | `false` | For ICO: decode largest image in the file |
 
 | Returns | Description |
@@ -252,13 +254,13 @@ if (image) {
 
 ### `decodeImageByMimeType(opt: DecodeImageByMimeTypeOptions): MemoryImage | undefined`
 
-Decode by MIME type. Falls back to `decodeImage` if MIME type is unknown.
+Decode by MIME type. Falls back to `decodeImage` if MIME type is unknown. Like `decodeImage`, all animation frames are decoded unless `frameIndex` is given.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `TypedArray` | **Yes** | -- | Image file bytes |
 | `mimeType` | `string` | **Yes** | -- | MIME type |
-| `frameIndex` | `number` | No | `0` | Frame to decode |
+| `frameIndex` | `number` | No | all frames | Frame to decode |
 | `largest` | `boolean` | No | `false` | Decode largest ICO image |
 
 ```typescript
@@ -274,13 +276,13 @@ const image = decodeImageByMimeType({
 
 ### `decodeNamedImage(opt: DecodeNamedImageOptions): MemoryImage | undefined`
 
-Decode by filename extension. Falls back to `decodeImage` if extension is unknown.
+Decode by filename extension. Falls back to `decodeImage` if extension is unknown. All animation frames are decoded unless `frameIndex` is given.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `TypedArray` | **Yes** | -- | Image file bytes |
 | `name` | `string` | **Yes** | -- | Filename with extension |
-| `frameIndex` | `number` | No | `0` | Frame to decode |
+| `frameIndex` | `number` | No | all frames | Frame to decode |
 | `largest` | `boolean` | No | `false` | Decode largest ICO image |
 
 ```typescript
@@ -334,20 +336,45 @@ const bytes = encodeNamedImage({ image, name: 'output.jpg' });
 
 Each format has dedicated `decode*` / `encode*` functions with format-specific options. All decode functions return `MemoryImage | undefined`. All encode functions return `Uint8Array`.
 
+Decoders throw `LibError` for invalid or oversized data, and return `undefined`
+when the file simply is not the expected format. Encoding an empty image throws
+`LibError`. Corrupt or truncated PNG pixel data returns `undefined`. See
+[[Decoding Limits & Errors|Decoding-Limits]] for the full contract and limits.
+
 ### JPEG
 
-#### `decodeJpg(opt: DecodeOptions): MemoryImage | undefined`
+#### `decodeJpg(opt: DecodeJpgOptions): MemoryImage | undefined`
 
 Decodes a JPEG image.
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `data` | `TypedArray` | **Yes** | JPEG file bytes |
+```typescript
+interface DecodeJpgOptions extends DecodeOptions {
+  maxPixels?: number;  // Pixel limit; defaults to defaultMaxPixels
+  scale?: 1 | 2 | 4 | 8; // Decode at a reduced scale (default: 1)
+}
+```
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `data` | `TypedArray` | **Yes** | -- | JPEG file bytes |
+| `maxPixels` | `number` | No | `defaultMaxPixels` | Maximum `width * height`; larger images throw `LibError` |
+| `scale` | `number` | No | `1` | Downscale factor while decoding: 1, 2, 4 or 8 |
+
+Scaled decoding reads the DCT coefficients at reduced resolution, so it is much
+faster and uses less memory than decoding and resizing. The decoded size is the
+JPEG size divided by `scale`, rounded up.
 
 ```typescript
 import { decodeJpg } from 'image-in-browser';
+
 const image = decodeJpg({ data: jpgBytes });
+const thumb = decodeJpg({ data: jpgBytes, scale: 8 });
 ```
+
+> [!NOTE]
+> `scale` must be 1, 2, 4 or 8; any other value makes the `JpegDecoder`
+> constructor throw `LibError`. See [[Decoding Limits & Errors|Decoding-Limits]]
+> for `defaultMaxPixels`, `PixelBudget` and the error contract.
 
 #### `encodeJpg(opt: EncodeJpgOptions): Uint8Array`
 
@@ -368,7 +395,7 @@ const bytes = encodeJpg({ image, quality: 85, chroma: JpegChroma.yuv420 });
 
 #### `decodeJpgExif(opt: DecodeOptions): ExifData | undefined`
 
-Extracts only EXIF metadata from a JPEG without decoding the full image.
+Extracts only EXIF metadata from a JPEG without decoding the full image. Returns `undefined` if the EXIF data is missing or malformed; it does not throw for bad input.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -385,7 +412,7 @@ if (exif) {
 
 #### `injectJpgExif(opt: InjectJpgExifOptions): Uint8Array | undefined`
 
-Injects EXIF data into an existing JPEG, replacing any existing EXIF.
+Injects EXIF data into an existing JPEG, replacing any existing EXIF. Returns `undefined` if the data cannot be injected (for example, it is not a JPEG), rather than throwing.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -407,7 +434,7 @@ const newJpg = injectJpgExif({ data: originalJpg, exifData: exif });
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `TypedArray` | **Yes** | -- | PNG file bytes |
-| `frameIndex` | `number` | No | `0` | Frame to decode (for APNG) |
+| `frameIndex` | `number` | No | all frames | Frame to decode (for APNG) |
 
 #### `encodePng(opt: EncodePngOptions): Uint8Array`
 
@@ -434,7 +461,7 @@ Decodes GIF images including animated GIFs. The first frame's image is returned;
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `TypedArray` | **Yes** | -- | GIF file bytes |
-| `frameIndex` | `number` | No | `0` | Frame to decode |
+| `frameIndex` | `number` | No | all frames | Frame to decode; omit to decode all frames |
 
 #### `encodeGif(opt: EncodeGifOptions): Uint8Array`
 
@@ -443,6 +470,7 @@ Decodes GIF images including animated GIFs. The first frame's image is returned;
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode (can have frames) |
 | `singleFrame` | `boolean` | No | `false` | Encode only first frame |
 | `repeat` | `number` | No | `0` | Animation loop count (0 = infinite) |
+| `numColors` | `number` | No | `256` | Number of colors in the generated palette |
 | `samplingFactor` | `number` | No | `10` | Quantization sampling rate |
 | `dither` | `DitherKernel` | No | `floydSteinberg` | Dithering algorithm |
 | `ditherSerpentine` | `boolean` | No | `false` | Serpentine dither scan |
@@ -453,6 +481,7 @@ import { encodeGif, DitherKernel } from 'image-in-browser';
 const gifBytes = encodeGif({
   image: animatedImage,
   repeat: 3,
+  numColors: 128,
   samplingFactor: 10,
   dither: DitherKernel.floydSteinberg,
 });
@@ -465,16 +494,56 @@ const gifBytes = encodeGif({
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `data` | `TypedArray` | **Yes** | WebP file bytes |
-| `frameIndex` | `number` | No | Frame to decode |
+| `frameIndex` | `number` | No | Frame to decode; omit to decode all frames |
 
-#### `encodeWebP(opt: EncodeOptions): Uint8Array`
+> [!NOTE]
+> For multiframe decoders (`decodePng`, `decodeGif`, `decodeWebP`,
+> `decodeTiff`), omitting `frameIndex` decodes all frames.
 
-Encodes lossless WebP.
+#### `encodeWebP(opt: EncodeWebPOptions): Uint8Array`
+
+Encodes a WebP image. **Lossless by default**; set `lossless: false` for lossy VP8 encoding.
+
+```typescript
+interface EncodeWebPOptions extends EncodeOptions {
+  singleFrame?: boolean;
+  exact?: boolean;        // Keep color under fully transparent pixels (default: true)
+  lossless?: boolean;     // Default: true
+  quality?: number;       // Lossy quality 0-100 (default: 75)
+  method?: number;        // Lossy effort 0-6 (default: 4)
+  alphaQuality?: number;  // Lossy alpha quality 0-100 (default: 100)
+}
+```
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
-| `skipExif` | `boolean` | No | `false` | Omit EXIF data |
+| `singleFrame` | `boolean` | No | `false` | Encode only the first frame of an animation |
+| `lossless` | `boolean` | No | `true` | Use VP8L lossless encoding |
+| `quality` | `number` | No | `75` | Lossy quality, 0-100 |
+| `method` | `number` | No | `4` | Lossy effort, 0-6 |
+| `alphaQuality` | `number` | No | `100` | Lossy alpha plane quality, 0-100 |
+| `exact` | `boolean` | No | `true` | Preserve the color under fully transparent pixels |
+
+`quality`, `method` and `alphaQuality` only apply when `lossless` is `false`.
+Clearing `exact` drops the hidden color under fully transparent pixels, which
+can save 15-20% on images with large transparent areas.
+
+An image with multiple frames is written as an animation unless `singleFrame`
+is set. A frame larger than the canvas is refused with `LibError`, because
+libwebp rejects such a file instead of skipping the frame.
+
+> [!NOTE]
+> `encodeWebP` does not honor `skipExif`; if the image has EXIF data it is
+> written to the WebP container. Remove it from the image first if it must be
+> omitted.
+
+```typescript
+import { encodeWebP } from 'image-in-browser';
+
+const exact = encodeWebP({ image });                  // lossless
+const small = encodeWebP({ image, lossless: false, quality: 75 });
+```
 
 ### TIFF
 
@@ -483,15 +552,19 @@ Encodes lossless WebP.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `data` | `TypedArray` | **Yes** | TIFF file bytes |
-| `frameIndex` | `number` | No | Page/frame to decode |
+| `frameIndex` | `number` | No | Page/frame to decode; omit to decode all pages |
 
 #### `encodeTiff(opt: EncodeAnimatedOptions): Uint8Array`
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
-| `singleFrame` | `boolean` | No | `false` | Encode only first page |
+| `singleFrame` | `boolean` | No | `false` | Accepted for symmetry but ignored: the TIFF encoder writes one uncompressed page |
 | `skipExif` | `boolean` | No | `false` | Omit EXIF data |
+
+> [!NOTE]
+> The TIFF encoder writes a single uncompressed image. Multi-page TIFF is
+> supported on the decode side only.
 
 ### BMP
 
@@ -533,6 +606,23 @@ import { encodeIcoImages } from 'image-in-browser';
 
 const icoBytes = encodeIcoImages({ images: [icon16, icon32, icon64] });
 ```
+
+#### CUR (cursors)
+
+There is no `encodeCur` top-level function. Use `CurEncoder` from the codec
+classes (or `findEncoderForNamedImage('cursor.cur')`). It writes the same
+container as `IcoEncoder` with `IcoType.cur`; pass a map from image index to a
+`Point` hot spot.
+
+```typescript
+import { CurEncoder, Point } from 'image-in-browser';
+
+const curBytes = new CurEncoder(
+  new Map([[0, new Point(16, 16)]])
+).encode({ image: cursor });
+```
+
+CUR files cannot be decoded: `IcoInfo.read` rejects `IcoType.cur`.
 
 ### TGA
 
@@ -598,6 +688,13 @@ const icoBytes = encodeIcoImages({ images: [icon16, icon32, icon64] });
 | `findEncoderForMimeType(mime)` | `Encoder \| undefined` |
 | `findEncoderForNamedImage(name)` | `Encoder \| undefined` |
 | `findFormatForData(data)` | `ImageFormat` |
+
+## Related Pages
+
+- [[Decoders & Encoders|Decoders-and-Encoders]] -- The classes these helpers wrap.
+- [[Decoding Limits & Errors|Decoding-Limits]] -- `maxPixels`, `scale` and error behavior.
+- [[API Overview|API-Overview]] -- Where each helper sits in the API.
+- [[Examples & Cookbook|Examples-and-Cookbook]] -- Usage recipes.
 
 ---
 

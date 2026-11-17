@@ -1,6 +1,50 @@
 # WebP Internals
 
-VP8, VP8L, and Huffman codec internals for the WebP decoder and encoder. Complete API for WebP format detection, frame decoding, and metadata inspection.
+VP8, VP8L, and Huffman codec internals for the WebP decoder and encoder. Complete API for WebP format detection, frame decoding, metadata inspection, lossy VP8 encoding, lossless VP8L encoding, and RIFF chunk construction.
+
+---
+
+## `WebPDecoder`
+
+```typescript
+class WebPDecoder implements Decoder {
+  maxPixels: number;   // Default: defaultMaxPixels
+  constructor(bytes?: Uint8Array);
+  readonly info: WebPInfo | undefined;  // get
+  readonly numFrames: number;           // get
+  isValidFile(bytes: Uint8Array): boolean;
+  startDecode(bytes: Uint8Array): WebPInfo | undefined;
+  decode(opt: DecoderDecodeOptions): MemoryImage | undefined;
+  decodeFrame(frameIndex: number): MemoryImage | undefined;
+}
+```
+
+`maxPixels` can be changed on the instance; it is checked for the canvas and
+for every animation frame. See [[Decoding Limits & Errors|Decoding-Limits]] for
+the shared default and `PixelBudget`.
+
+---
+
+## `WebPEncoder`
+
+```typescript
+class WebPEncoder implements Encoder {
+  constructor(
+    exact?: boolean,        // default true
+    lossless?: boolean,     // default true
+    quality?: number,       // default 75
+    method?: number,        // default 4
+    alphaQuality?: number   // default 100
+  );
+  readonly supportsAnimation: boolean;
+  encode(opt: EncoderEncodeOptions): Uint8Array;
+}
+```
+
+Lossless VP8L is used by default. With `lossless: false`, the encoder uses VP8
+with the given `quality` (0-100) and `method` (0-6), and stores the alpha plane
+in an `ALPH` chunk when the image has transparency. A frame larger than the
+canvas throws `LibError`, because libwebp rejects such animations entirely.
 
 ---
 
@@ -48,7 +92,7 @@ class WebPInfo implements DecodeInfo {
 | `hasAlpha` | `boolean` | get/set | Whether image has transparency |
 | `format` | `WebPFormat` | get/set | Lossy, lossless, or animated |
 | `hasAnimation` | `boolean` | get/set | Whether animated (ANIM chunk present) |
-| `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data |
+| `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data (see [[ICC Profiles|ICC-Profiles]]) |
 | `exifData` | `string` | get/set | EXIF metadata |
 | `xmpData` | `string` | get/set | XMP metadata |
 | `animLoopCount` | `number` | get/set | Animation loop count (0 = infinite) |
@@ -238,6 +282,81 @@ class VP8TopSamples {
 
 ---
 
+## VP8 Encoder (Lossy)
+
+### `VP8Config`
+
+Encoder settings. `VP8ConfigOptions`:
+
+```typescript
+interface VP8ConfigOptions {
+  quality?: number;          // 0-100 (default: 75)
+  method?: number;           // 0-6 (default: 4)
+  segments?: number;         // 1-4 (default: 4)
+  snsStrength?: number;      // Spatial noise shaping 0-100 (default: 50)
+  filterStrength?: number;   // Deblocking strength 0-100 (default: 60)
+  filterSharpness?: number;  // 0-7 (default: 0)
+  filterType?: number;       // 0 simple, 1 strong (default: 1)
+  alphaQuality?: number;     // 0-100 (default: 100)
+  alphaFiltering?: number;   // 0 none, 1 fast, 2 best (default: 1)
+  alphaCompression?: boolean; // Compress the alpha plane (default: true)
+  exact?: boolean;           // Keep color under transparent pixels (default: false)
+  emulateJpegSize?: boolean; // Aim for libjpeg's size at this quality
+}
+```
+
+`quality` is independent of JPEG's scale even though both are 0-100. `method`
+enables progressively more expensive rate-distortion work: basic mode search
+from 3, coefficient trellis from 5, and a trellis on every candidate at 6.
+
+### `encodeVP8(image: MemoryImage, config: VP8Config): VP8Lossy`
+
+Encodes one picture to a VP8 bitstream plus an optional alpha plane. Dimensions
+above `maxDimension` (16383) throw `LibError`.
+
+### `VP8Lossy`
+
+```typescript
+class VP8Lossy {
+  readonly bitstream: Uint8Array;
+  readonly alpha: Uint8Array | undefined;  // ALPH chunk payload, or undefined
+}
+```
+
+### `VP8Encoder`
+
+The block encoder used by `encodeVP8`. Takes the config and a planar `VP8Yuv`
+picture; `encode()` returns the finished VP8 bitstream.
+
+```typescript
+class VP8Encoder {
+  constructor(config: VP8Config, pic: VP8Yuv, partition0Limit?: number);
+  readonly config: VP8Config;
+  readonly enc: VP8EncState;
+  encode(): Uint8Array;
+}
+```
+
+### Supporting classes
+
+| Class | Role |
+|-------|------|
+| `VP8Yuv`, `importYuv` | Planar luma/chroma picture and conversion from `MemoryImage` |
+| `VP8BoolEncoder` | Boolean (binary arithmetic) coder used by the bitstream |
+| `VP8EncState` | Frame-level encoder state shared across macroblocks |
+| `VP8EncIterator` | Macroblock traversal and boundary sample access |
+| `VP8EncProba` | Encoder-side probability tables |
+| `VP8Quantizers`, `VP8SegmentInfo` | Per-segment quantizers and coding parameters |
+| `VP8Matrix`, `VP8QuantMatrix` | Fixed-point quantization matrices |
+| `VP8ModeScore`, `VP8Decimate`, `maxCost` | Mode search and rate-distortion scoring |
+| `VP8Residual`, `VP8TokenBuffer` | Coefficient coding and token buffering |
+| `MBAnalyzer` | Chooses how many quantizer segments the picture uses |
+| `VP8SegmentInfo` | Quantizer step sizes and weights for one segment |
+| `VP8Lossy` | The resulting bitstream plus alpha plane |
+| `absBranchless`, `min2`, `nonZero`, `sar`, `signOf` | Small branchless arithmetic helpers |
+
+---
+
 ## VP8L (Lossless) Classes
 
 ### `VP8L`
@@ -288,6 +407,43 @@ class VP8LMultipliers {
   // Multipliers for color cache hash computation
 }
 ```
+
+---
+
+## VP8L Encoder (Lossless)
+
+### `VP8LEncoder`
+
+Encodes an image into a VP8L bitstream without the RIFF container.
+
+```typescript
+class VP8LEncoder {
+  constructor(opt?: { exact?: boolean });
+  readonly exact: boolean;
+  encodeVP8L(image: MemoryImage): Uint8Array;
+}
+```
+
+`exact` keeps the color under fully transparent pixels; clearing it flattens
+those pixels and usually shrinks the file. `WebPEncoder` passes its `exact`
+option here.
+
+`maxDimension` (16383) is the largest image either WebP bitstream can carry.
+
+### Supporting classes
+
+| Class | Role |
+|-------|------|
+| `VP8LBitWriter` | LSB-first bit writer |
+| `VP8LAnalysis` | Chooses which transforms the stream should carry |
+| `VP8LHistogram` | Symbol statistics and clustering |
+| `VP8LHuffmanCodes`, `writeHuffmanCode` | Huffman code construction and serialization |
+| `VP8LMetaHuffman`, `VP8LClustering`, `VP8LCover`, `optimalCover` | Meta-Huffman layout and optimal parse |
+| `VP8LBackwardRefs`, `computeMatches`, `Lz77`, `VP8LMatches` | LZ77 match search and token stream |
+| `VP8LCostModel`, `VP8LHistogram` | Entropy cost estimates for the parse |
+| `VP8LColorCache`, `colorCacheKey`, `mul32` | Color cache and its hash |
+| `VP8LColorMultipliers`, `VP8LTransform`, `VP8LImageTransformType` | Transforms and their parameters |
+| `VP8LInternal`, `VP8LMultipliers` | Decoder-side transform state |
 
 ---
 
@@ -403,6 +559,44 @@ class VP8Random {
 
 ---
 
+## RIFF Container Helpers
+
+`WebPChunk` and the chunk builders are exported so an extended WebP container
+can be assembled directly.
+
+```typescript
+class WebPChunk {
+  constructor(tag: string, data: Uint8Array);
+  readonly tag: string;
+  readonly data: Uint8Array;
+}
+
+function webPTag(s: string): Uint8Array;
+function vp8xFlags(
+  hasIcc: boolean,
+  hasAlpha: boolean,
+  hasExif: boolean,
+  hasXmp: boolean,
+  hasAnimation: boolean
+): number;
+function vp8xChunkData(flags: number, width: number, height: number): Uint8Array;
+function animChunkData(
+  r: number, g: number, b: number, a: number, loopCount: number
+): Uint8Array;
+function anmfChunkData(
+  x: number, y: number, width: number, height: number,
+  duration: number, clearToBackground: boolean, blend: boolean,
+  frame: WebPChunk[]
+): Uint8Array;
+function buildRiff(chunks: WebPChunk[]): Uint8Array;
+```
+
+`buildRiff` wraps the chunks in the RIFF/WebP header. `WebPEncoder` uses these
+builders for the simple (`VP8 `/`VP8L` only) and extended (VP8X/ICCP/ANIM/ANMF/
+EXIF) containers.
+
+---
+
 ## Usage with Decoder
 
 ```typescript
@@ -431,6 +625,13 @@ if (info) {
   }
 }
 ```
+
+## Related Pages
+
+- [[ICC Profiles|ICC-Profiles]] -- The `ICCP` chunk and extended container.
+- [[JPEG Internals|JPEG-Internals]] -- Another block-based lossy codec.
+- [[PNG Internals|PNG-Internals]] -- Another chunk-based lossless codec.
+- [[PSD Format Internals|PSD-Format]] -- Layer compositing internals.
 
 ---
 

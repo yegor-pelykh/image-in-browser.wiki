@@ -109,23 +109,25 @@ Bilevel (1-bit) quantization. Converts images to black and white.
 
 ```typescript
 class BinaryQuantizer implements Quantizer {
-  constructor(image: MemoryImage);
+  constructor(threshold?: number);
 }
 ```
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `image` | `MemoryImage` | Image to analyze |
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `threshold` | `number` | `0.5` | Luminance threshold in the normalized 0-1 range |
 
 ### Algorithm
 
-Uses a threshold-based approach to map each pixel to either black or white. The threshold is determined by analyzing the image's histogram.
+Maps each pixel to black or white using a fixed threshold. The two-color palette
+is black and white; there is no image analysis step, so the quantizer can be
+created before the image exists (as `Filter.quantize` does).
 
 ```typescript
 import { BinaryQuantizer, decodePng } from 'image-in-browser';
 
 const image = decodePng({ data: pngBytes });
-const quantizer = new BinaryQuantizer(image);
+const quantizer = new BinaryQuantizer(0.5);
 const bwImage = quantizer.getIndexImage(image);
 // bwImage now has a 2-color palette (black and white)
 ```
@@ -149,21 +151,23 @@ enum QuantizerType {
 Quantizers are used automatically by encoders that require palette reduction (GIF, indexed PNG, BMP with palette).
 
 ```typescript
-import { encodeGif, DitherKernel, QuantizeMethod } from 'image-in-browser';
+import { encodeGif, DitherKernel } from 'image-in-browser';
 
 const gifBytes = encodeGif({
   image: myImage,
+  numColors: 256,
   samplingFactor: 10,
   dither: DitherKernel.floydSteinberg,
 });
 ```
 
-The `Filter.quantize` method also uses quantizers:
+The `Filter.quantize` method (described in [[Filters|Filters]]) also uses
+quantizers and returns a new indexed image; it does not modify the input:
 
 ```typescript
-import { Filter, QuantizeMethod } from 'image-in-browser';
+import { Filter, QuantizeMethod, DitherKernel } from 'image-in-browser';
 
-Filter.quantize({
+const indexed = Filter.quantize({
   image,
   numberOfColors: 64,
   method: QuantizeMethod.octree,
@@ -183,7 +187,7 @@ Filter.quantize({
 
 ---
 
-## `OctreeNode` (Internal)
+## `OctreeNode` (exported helper)
 
 ```typescript
 class OctreeNode {
@@ -204,7 +208,7 @@ class OctreeNode {
 
 Node in the octree structure used by `OctreeQuantizer`.
 
-## `HeapNode` (Internal)
+## `HeapNode` (exported helper)
 
 ```typescript
 class HeapNode {
@@ -221,7 +225,15 @@ Min-heap used by `OctreeQuantizer` for merging least-populated nodes.
 
 ### `ImageUtils` (Abstract Class)
 
-Internal image manipulation utilities used by quantizers and filters.
+Geometry helpers (`circleTest`, `clipLine`) used by drawing and quantizers. It is
+exported; see [[Common Utilities|Common-Utilities]].
+
+## Related Pages
+
+- [[Palette|Palette]] -- Palette construction and indexed color.
+- [[Packer (Deflate/Inflate)|Packer]] -- Deflate/inflate and binary I/O internals.
+- [[Filters|Filters]] -- `Filter.quantize` and dithering.
+- [[Core Classes|Core-Classes]] -- The `Quantizer` interface.
 
 ---
 

@@ -1,6 +1,6 @@
 # JPEG Internals
 
-Complete internal JPEG codec API: marker enumeration, frame structure, component decoding, huffman tables, quantization tables, JFIF/Adobe metadata, scan decoding, and the inverse DCT pipeline.
+Complete internal JPEG codec API: marker enumeration, frame structure, component decoding, huffman tables, quantization tables, JFIF/Adobe metadata, ICC profiles (see [[ICC Profiles|ICC-Profiles]]), EXIF metadata (see [[EXIF Metadata|EXIF]]), scan decoding, scaled decoding, and the inverse DCT pipeline.
 
 ---
 
@@ -104,12 +104,17 @@ class JpegData {
   readonly components: Array<JpegComponentData>;
   readonly width: number;
   readonly height: number;
+  readonly scaledWidth: number;
+  readonly scaledHeight: number;
+  maxPixels: number;
+  scale: number;
 
   // Methods
   static toFix(val: number): number;
   validate(bytes: Uint8Array): boolean;
   readInfo(bytes: Uint8Array): JpegInfo | undefined;
   read(bytes: Uint8Array): void;
+  decodeImage(bytes: Uint8Array): MemoryImage;
   getImage(): MemoryImage;
 }
 ```
@@ -119,8 +124,18 @@ class JpegData {
 | `validate(bytes)` | Checks if `bytes` is a valid JPEG (finds SOI marker) |
 | `readInfo(bytes)` | Parses header-only metadata without decoding pixels |
 | `read(bytes)` | Full decode: parses all segments, builds huffman trees, reads scans |
-| `getImage()` | Renders the decoded DCT coefficients into a MemoryImage |
+| `decodeImage(bytes)` | Reads and renders in one step; honors `maxPixels` and `scale` |
+| `getImage()` | Renders already-decoded DCT coefficients into a MemoryImage |
 | `toFix(val)` | Conversion helper for fixed-point arithmetic |
+
+| Property | Description |
+|----------|-------------|
+| `maxPixels` | Maximum `width * height`; larger images throw `LibError` |
+| `scale` | Downscale factor 1, 2, 4 or 8 applied while decoding |
+| `scaledWidth` / `scaledHeight` | Output size after `scale` |
+
+See [[Decoding Limits & Errors|Decoding-Limits]] for scaled decoding and the
+pixel budget.
 
 ---
 
@@ -187,15 +202,28 @@ class JpegComponent {
 
   readonly hSamples: number;
   readonly vSamples: number;
-  readonly blocks: Array<Array<Int32Array>>;
   readonly blocksPerLine: number;
   readonly blocksPerColumn: number;
-  readonly quantizationTable: Int16Array | undefined;
+  readonly blocksPerLineForMcu: number;
+  readonly blocksPerColumnForMcu: number;
+  coefficients: Int16Array;                 // Flat DCT coefficient storage
+  dcOnly: boolean;                          // Keep only each block's DC coefficient
+  bandBlockRows: number;                    // Rows of blocks decoded for the current band
+  quantizationTable: Int16Array | undefined;
   huffmanTableDC: Array<HuffmanNode | undefined>;    // get/set
   huffmanTableAC: Array<HuffmanNode | undefined>;    // get/set
+  huffmanLookupDC: Uint16Array;                       // get/set
+  huffmanLookupAC: Uint16Array;                       // get/set
   pred: number;                                       // get/set
 
-  setBlocks(blocks: Array<Array<Int32Array>>, blocksPerLine: number, blocksPerColumn: number): void;
+  setBlocks(
+    blocksPerLine: number,
+    blocksPerColumn: number,
+    blocksPerLineForMcu: number,
+    blocksPerColumnForMcu: number,
+    dcOnly?: boolean,
+    band?: boolean
+  ): void;
 }
 ```
 
@@ -203,12 +231,14 @@ class JpegComponent {
 |----------|-------------|
 | `hSamples` | Horizontal sampling factor (1 or 2) |
 | `vSamples` | Vertical sampling factor (1 or 2) |
-| `blocks` | 2D array of 8x8 DCT coefficient blocks |
-| `blocksPerLine` | Number of blocks per row |
-| `blocksPerColumn` | Number of blocks per column |
+| `coefficients` | Flat `Int16Array` of 8x8 DCT coefficients |
+| `blocksPerLine` / `blocksPerColumn` | Blocks per row/column |
+| `blocksPerLineForMcu` / `blocksPerColumnForMcu` | Block counts including MCU padding |
+| `dcOnly` | JPEG encodes only DC coefficients when decoding at reduced scale |
+| `bandBlockRows` | How many block rows of the current band are available |
 | `quantizationTable` | Reference to the quantization table for this component |
-| `huffmanTableDC` | Huffman tree for DC coefficients |
-| `huffmanTableAC` | Huffman tree for AC coefficients |
+| `huffmanTableDC` / `huffmanTableAC` | Huffman trees for DC/AC coefficients |
+| `huffmanLookupDC` / `huffmanLookupAC` | Lookahead tables for faster Huffman decoding |
 | `pred` | DC prediction value (cumulative for successive blocks) |
 
 ---
@@ -276,6 +306,7 @@ class JpegScan {
   readonly eobrun: number;
   readonly successiveACState: number;
   readonly successiveACNextValue: number;
+  onRow: ((row: number) => void) | undefined;  // get/set
 
   decode(): void;
 }
@@ -324,6 +355,51 @@ class HuffmanValue {
 }
 ```
 
+### `HuffmanTable`
+
+A flat lookup table built from code lengths, used by the encoder.
+
+```typescript
+class HuffmanTable {
+  readonly code: Int32Array;    // 256 entries
+  readonly length: Uint8Array;  // 256 entries
+}
+```
+
+---
+
+## `JpegImageWriter`
+
+Converts decoded component lines into the output `MemoryImage`, optionally in
+bands as rows are decoded. It bakes the EXIF orientation into the image.
+
+```typescript
+class JpegImageWriter {
+  constructor(jpeg: JpegData);
+  readonly image: MemoryImage;
+  writeRows(y0: number, y1: number): void;
+}
+```
+
+### `JpegIccProfileReader`
+
+Collects the APP2 `ICC_PROFILE` segments, which carry a 1-based sequence number
+and the total part count, into one profile. See [[ICC Profiles|ICC-Profiles]] for
+the storage details and the public `IccProfile` API.
+
+```typescript
+class JpegIccProfileReader {
+  readonly profile: Uint8Array | undefined;
+  read(block: InputBuffer<Uint8Array>): void;
+}
+```
+
+### `RestartDecode`
+
+Internal control-flow error class used to restart a scan at a `RSTn` restart
+marker. It extends `Error` and is exported for completeness; application code
+should not need it.
+
 ---
 
 ## `JpegQuantize`
@@ -334,7 +410,8 @@ Dequantization and inverse DCT.
 class JpegQuantize {
   static quantizeAndInverse(
     quantizationTable: Int16Array,
-    coefBlock: Int32Array,
+    coefficients: Int16Array,
+    offset: number,
     dataOut: Uint8Array,
     dataIn: Int32Array
   ): void;
@@ -418,19 +495,31 @@ const image = decoder.decode({ bytes: jpegBytes });
 
 // Or use low-level JpegData directly:
 const jpeg = new JpegData();
-jpeg.read(jpegBytes);
+jpeg.maxPixels = 1 << 26;
+jpeg.scale = 2;
+const renderedImage = jpeg.decodeImage(jpegBytes);
 
 console.log(`JFIF: ${jpeg.jfif?.majorVersion}.${jpeg.jfif?.minorVersion}`);
 console.log(`Adobe transform: ${jpeg.adobe?.transformCode}`);
 console.log(`Components: ${jpeg.components.length}`);
 console.log(`Progressive: ${jpeg.frame?.progressive}`);
 console.log(`MCUs: ${jpeg.frame?.mcusPerLine}x${jpeg.frame?.mcusPerColumn}`);
+console.log(`Scaled size: ${jpeg.scaledWidth}x${jpeg.scaledHeight}`);
 console.log(`Huffman DC tables: ${jpeg.huffmanTablesDC.filter(t => t !== undefined).length}`);
 console.log(`Huffman AC tables: ${jpeg.huffmanTablesAC.filter(t => t !== undefined).length}`);
 
-// Get fully decoded image
-const renderedImage = jpeg.getImage();
+// Or decode first and render with getImage()
+const jpeg2 = new JpegData();
+jpeg2.read(jpegBytes);
+const image2 = jpeg2.getImage();
 ```
+
+## Related Pages
+
+- [[ICC Profiles|ICC-Profiles]] -- APP2 ICC segments and `IccProfile`.
+- [[PNG Internals|PNG-Internals]] -- PNG chunks and APNG frames.
+- [[TIFF Internals|TIFF-Internals]] -- TIFF entries and compression.
+- [[WebP Internals|WebP-Internals]] -- VP8/VP8L codec internals.
 
 ---
 

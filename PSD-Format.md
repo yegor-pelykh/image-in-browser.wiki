@@ -13,9 +13,15 @@ class PsdImage implements DecodeInfo {
   static readonly psdSignature = 0x38425053;      // '8BPS'
   static readonly resourceBlockSignature = 0x3842494d; // '8BIM'
 
-  constructor(bytes: Uint8Array);
+  constructor(bytes: Uint8Array, maxPixels?: number);
 }
 ```
+
+The constructor validates the signature, version, channel count (1-56), depth,
+and dimensions. It rejects data that is too small to hold the planes it
+declares, and applies `maxPixels` to the image and to every layer. A value
+`<= 0` disables the pixel limit; see [[Decoding Limits & Errors|Decoding-Limits]]
+for the shared default and per-decoder limits.
 
 ### Properties
 
@@ -26,6 +32,7 @@ class PsdImage implements DecodeInfo {
 | `height` | `number` | Image height in pixels |
 | `backgroundColor` | `Color \| undefined` | Background color |
 | `numFrames` | `number` | Always 1 for PSD |
+| `maxPixels` | `number` | Pixel limit for the image and its layers |
 | `signature` | `number \| undefined` | File signature ('8BPS') |
 | `version` | `number \| undefined` | PSD version (1 = Photoshop) |
 | `channels` | `number` | Total channel count |
@@ -485,6 +492,25 @@ Returns `PsdLayerSectionDivider` when `tag === 'lsct'`, otherwise `PsdLayerAddit
 
 ---
 
+## `PsdDecoder`
+
+```typescript
+class PsdDecoder implements Decoder {
+  constructor(maxPixels?: number);
+  readonly info: PsdImage | undefined;  // get
+  readonly maxPixels: number;           // get
+  decodePsd(bytes: Uint8Array): PsdImage | undefined;
+  isValidFile(bytes: Uint8Array): boolean;
+  startDecode(bytes: Uint8Array): PsdImage | undefined;
+  decode(opt: DecoderDecodeOptions): MemoryImage | undefined;
+}
+```
+
+`decodePsd` parses the structure and returns the `PsdImage` for metadata access;
+`decode` returns the rendered composite image.
+
+---
+
 ## Reading PSD Layers
 
 ```typescript
@@ -510,6 +536,13 @@ for (const layer of psd.layers) {
   }
 }
 ```
+
+## Related Pages
+
+- [[EXIF Metadata|EXIF]] -- EXIF/TIFF metadata structures and typed IFD values.
+- [[Image Formats|Image-Formats]] -- PSD capabilities and limits.
+- [[WebP Internals|WebP-Internals]] -- VP8/VP8L codec internals.
+- [[PNG Internals|PNG-Internals]] -- Chunk-based image metadata.
 
 ---
 

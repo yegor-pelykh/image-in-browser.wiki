@@ -4,6 +4,31 @@ PNG chunk-level metadata classes: frames, filters, color types, CICP data, blend
 
 ---
 
+## `PngDecoder`
+
+```typescript
+class PngDecoder implements Decoder {
+  constructor(maxPixels?: number);
+  readonly input: InputBuffer<Uint8Array> | undefined;  // get
+  readonly info: PngInfo;                               // get
+  readonly maxPixels: number;                           // get
+  readonly progressY: number;                           // get
+  isValidFile(bytes: Uint8Array): boolean;
+  startDecode(bytes: Uint8Array): PngInfo | undefined;
+  decode(opt: DecoderDecodeOptions): MemoryImage | undefined;
+  decodeFrame(frameIndex: number): MemoryImage | undefined;
+}
+```
+
+- `maxPixels` defaults to `defaultMaxPixels` and is checked before allocation.
+- `decode`/`decodeFrame` return `undefined` if the decompressed pixel data ends
+  before the last row, or a row has an unknown filter type. The internal
+  `InvalidPngData` error marks those cases; other malformed data throws
+  `LibError`. See [[Decoding Limits & Errors|Decoding-Limits]] for the full
+  contract.
+
+---
+
 ## `PngInfo`
 
 Top-level PNG metadata container. Implements `DecodeInfo` for use with the decoder interface.
@@ -46,7 +71,7 @@ class PngInfo implements DecodeInfo {
 | `gamma` | `number \| undefined` | get/set | Gamma value from gAMA chunk |
 | `iccpName` | `string` | get/set | ICC profile name |
 | `iccpCompression` | `number` | get/set | ICC profile compression method |
-| `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data |
+| `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data (deflate-compressed; see [[ICC Profiles|ICC-Profiles]]) |
 | `textData` | `Map<string, string>` | get | Text metadata from tEXt/zTXt/iTXt chunks |
 | `pixelDimensions` | `PngPhysicalPixelDimensions \| undefined` | get/set | Physical pixel dimensions from pHYs chunk |
 | `cicpData` | `PngCicpData \| undefined` | get/set | CICP data from cICP chunk |
@@ -242,6 +267,18 @@ const dims = PngPhysicalPixelDimensions.fromDPI(300); // 300 DPI
 
 ---
 
+## `InvalidPngData`
+
+```typescript
+class InvalidPngData extends Error {}
+```
+
+Internal error thrown when decompressed PNG data ends before the last row or a
+row declares an unknown filter type. `PngDecoder` catches it and returns
+`undefined`; it is exported for completeness.
+
+---
+
 ## Full APNG Decoding Example
 
 ```typescript
@@ -266,6 +303,13 @@ if (info.isAnimated) {
   }
 }
 ```
+
+## Related Pages
+
+- [[ICC Profiles|ICC-Profiles]] -- The `iCCP` chunk and profile compression.
+- [[JPEG Internals|JPEG-Internals]] -- JPEG metadata and scans.
+- [[TIFF Internals|TIFF-Internals]] -- TIFF pages and compression.
+- [[Decoders & Encoders|Decoders-and-Encoders]] -- PNG decoder limits and errors.
 
 ---
 

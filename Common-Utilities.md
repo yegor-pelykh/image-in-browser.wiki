@@ -584,6 +584,96 @@ const gauss = RandomUtils.grand();   // e.g. 0.83
 
 ---
 
+## Image Utilities
+
+### `ImageUtils` (Abstract Class)
+
+Geometry helpers used by [[Drawing|Drawing]] and [[Transform|Transform]].
+
+| Static Method | Returns | Description |
+|---------------|---------|-------------|
+| `circleTest(p, center, radius2, antialias?)` | `number` | Coverage of pixel `p` in a circle with squared radius `radius2`, for antialiasing |
+| `clipLine(rect, line)` | `boolean` | Clips a line to a rectangle; returns `false` if it lies completely outside |
+
+```typescript
+import { ImageUtils, Point, Rectangle, Line } from 'image-in-browser';
+
+const visible = ImageUtils.clipLine(
+  new Rectangle(0, 0, 100, 100),
+  new Line(-10, 50, 200, 50)
+);
+```
+
+---
+
+## Format Helpers
+
+```typescript
+function getRowStride(
+  width: number,
+  numChannels: number,
+  format: Format
+): number;
+
+function convertFormatValue(
+  value: number,
+  from: Format,
+  to: Format
+): number;
+```
+
+`getRowStride` returns the byte length of one row. `convertFormatValue` converts
+one channel value between formats, clamping to the destination range.
+
+```typescript
+import { Format, getRowStride, convertFormatValue } from 'image-in-browser';
+
+const stride = getRowStride(100, 4, Format.uint8); // 400
+const v = convertFormatValue(255, Format.uint8, Format.float32); // 1
+```
+
+---
+
+## Zlib Compression
+
+Two levels of zlib helpers are exported.
+
+### `inflate(data: Uint8Array, maxLength: number): Uint8Array`
+
+Decompresses a zlib stream, stopping after `maxLength` bytes so a small stream
+cannot expand without bound. Throws `LibError` for invalid data.
+
+```typescript
+import { inflate } from 'image-in-browser';
+
+const bytes = inflate(compressed, 1024 * 1024);
+```
+
+### `deflateZlib` / `inflateZlib`
+
+The Packer functions exported under unambiguous names:
+
+```typescript
+function deflateZlib(data: Uint8Array, opt?: { level?: number }): Uint8Array;
+function inflateZlib(file: Uint8Array, out?: Uint8Array): Uint8Array;
+```
+
+`deflateZlib` writes a zlib header and Adler-32 checksum (`level` defaults to
+6); `inflateZlib` validates the header and, when the whole stream is
+decompressed, the checksum. Passing `out` caps the output and skips the checksum
+check, since the end of the stream is not reached.
+
+```typescript
+import { deflateZlib, inflateZlib } from 'image-in-browser';
+
+const packed = deflateZlib(data, { level: 9 });
+const restored = inflateZlib(packed);
+```
+
+→ See [[Packer (Deflate/Inflate)|Packer]] for the internal raw deflate and binary I/O functions.
+
+---
+
 ## Core Types
 
 ### `TypedArray`
@@ -644,7 +734,7 @@ enum Interpolation {
 
 ## `LibError`
 
-Base error class for the library. All errors thrown by `image-in-browser` are instances of `LibError`, which extends the standard `Error` class.
+Base error class for the library. All errors thrown by `image-in-browser` are instances of `LibError`, which extends the standard `Error` class. The decoding error contract is described in [[Decoding Limits & Errors|Decoding-Limits]].
 
 | Constructor | |
 |---|---|
@@ -668,6 +758,13 @@ try {
   }
 }
 ```
+
+## Related Pages
+
+- [[Packer (Deflate/Inflate)|Packer]] -- The mostly internal deflate/inflate implementation.
+- [[Types & Interfaces|Types-and-Interfaces]] -- Full interface reference.
+- [[API Overview|API-Overview]] -- Categorized index of public exports.
+- [[Image Formats|Image-Formats]] -- Format capabilities and codec coverage.
 
 ---
 

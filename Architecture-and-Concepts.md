@@ -52,6 +52,8 @@ HDR (High Dynamic Range) formats: `uint16`+, `int*`, `float*`
 
 Each format has corresponding `Color*`, `Pixel*`, `MemoryImageData*`, and optionally `Palette*` classes.
 
+A `numChannels` of 2 means **grayscale + alpha**: channel 0 is luminance and channel 1 is alpha. 1, 3 and 4 channels mean grayscale, RGB and RGBA.
+
 ```typescript
 import { MemoryImage, Format } from 'image-in-browser';
 
@@ -84,6 +86,9 @@ MemoryImage
   ├── iccProfile: IccProfile | undefined
   └── textData: Map<string,string> | undefined
 ```
+
+EXIF is documented in [[EXIF Metadata|EXIF]], and ICC color profiles in
+[[ICC Profiles|ICC-Profiles]].
 
 ## Color Model
 
@@ -150,6 +155,8 @@ For formats with limited color palettes (like GIF with 256 colors), the library 
 - **NeuralQuantizer** -- Better quality, slower (based on NeuQuant algorithm)
 - **BinaryQuantizer** -- For bilevel (black/white) images
 
+See [[Quantizers|Quantizers]] for each implementation's algorithm and trade-offs.
+
 ```typescript
 import { OctreeQuantizer, encodeGif, DitherKernel } from 'image-in-browser';
 
@@ -159,6 +166,7 @@ const palette = quantizer.palette; // 256-color palette
 // Quantization happens automatically when encoding
 const gifBytes = encodeGif({
   image,
+  numColors: 256,
   samplingFactor: 10,
   dither: DitherKernel.floydSteinberg,
 });
@@ -177,11 +185,70 @@ When reducing color depth, dithering can improve perceived quality:
 | `burkes` | Error diffusion | Medium |
 | `bayer2x2`/`4x4`/`8x8` | Ordered dither | Very fast |
 
+Error-diffusion kernels can be visited in raster, serpentine, zigzag or Hilbert
+order (`DitherScanOrder`). The default order for `Filter.ditherImage` is
+`zigzag`; pass `serpentine: true` to use serpentine instead. Ordered dithering
+has a dedicated entry point, `Filter.ditherImageBayer`.
+
+## Decoding Limits and Errors
+
+Untrusted input is guarded in two ways:
+
+- **Size limits.** Every decoder has a maximum pixel count (`maxPixels`). A file
+  that declares more throws `LibError` before pixel buffers are allocated. The
+  shared default is `defaultMaxPixels` (2^28, or 16384 x 16384); change it with
+  `setDefaultMaxPixels`, or pass a per-decoder value. Animated decodes count all
+  frames against `PixelBudget`. A value `<= 0` disables the limit.
+- **Error normalization.** Decoders wrap unexpected exceptions in `LibError`, so
+  malformed data only ever throws a library error. Corrupt or truncated PNG
+  pixel data yields `undefined` from `PngDecoder.decode`, and the EXIF reader is
+  bounded against looping IFD chains and oversized tag values.
+
+JPEG additionally supports scaled decoding: `decodeJpg({ data, scale: 2 })` or
+`new JpegDecoder(maxPixels, 2)` decodes at 1/2, 1/4 or 1/8 size while reading
+the coefficients, which is much cheaper than decoding and then resizing.
+
+See [[Decoding Limits & Errors|Decoding-Limits]] for the full error contract and
+per-decoder configuration.
+
+## Linear Light
+
+Image filters and transforms normally average the stored sRGB values. Averaging
+stored values darkens soft edges, because a blend of light and dark pixels is
+not the light a physical mixture would give. Options that average colors take
+`linearBlend: true` to convert the sRGB values to linear light, average there,
+and convert back:
+
+- Filters: `gaussianBlur`, `smooth`, `pixelate`, `bulgeDistortion`,
+  `stretchDistortion`, `vignette`, `separableConvolution`.
+- Transforms: `copyResize`, `resize`, `copyRotate`, `copyRectify`,
+  `copyResizeCropSquare`.
+- Drawing: line/circle/polygon/rect outlines, circle/polygon fills and
+  `compositeImage` take `linearBlend`; the flat `fill`/`fillRect` operations do
+  not blend and have no such option.
+
+The conversion is done on a float32 working copy, so it is slower and uses more
+memory. `ColorUtils.srgbToLinear` and `ColorUtils.linearToSrgb` expose the same
+transfer function directly.
+
+Independently of `linearBlend`, bilinear/bicubic sampling and downscaling weight
+their taps by alpha, so colors hidden under fully transparent pixels do not
+bleed into visible edges.
+
+See [[Linear Light|Linear-Light]] for the full list of options and trade-offs.
+
 ## Draw Blend Modes
 
 All drawing operations support 15 compositing blend modes:
 
 `direct`, `alpha`, `lighten`, `screen`, `dodge`, `addition`, `darken`, `multiply`, `burn`, `overlay`, `softLight`, `hardLight`, `difference`, `subtract`, `divide`
+
+## Related Pages
+
+- [[Getting Started|Getting-Started]] -- Installation and the first decode/encode.
+- [[Linear Light|Linear-Light]] -- Why sRGB averaging darkens edges and when to use `linearBlend`.
+- [[Decoding Limits & Errors|Decoding-Limits]] -- Pixel budgets, scaled JPEG and error handling.
+- [[Core Classes|Core-Classes]] -- The interfaces behind images, colors and pixels.
 
 ---
 

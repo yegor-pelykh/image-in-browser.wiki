@@ -1,6 +1,14 @@
 # EXIF Metadata
 
-The EXIF module provides full read/write support for EXIF metadata, including GPS, thumbnail, interop, and custom IFD directories. It supports JPEG EXIF injection/extraction.
+The EXIF module provides full read/write support for EXIF metadata, including GPS, thumbnail, interop, and custom IFD directories. It supports JPEG EXIF injection/extraction, and the JPEG, TIFF and WebP decoders attach decoded EXIF data to `MemoryImage.exifData`.
+
+> [!NOTE]
+> Parsing is bounded against hostile input: at most 64 IFDs are read, each IFD
+> is visited once (looped offset chains stop), and total tag value data is
+> capped. Use `decodeJpgExif`, which returns `undefined` for malformed JPEG
+> EXIF instead of throwing.
+
+ICC color profiles are separate from EXIF; see [[ICC Profiles|ICC-Profiles]].
 
 ---
 
@@ -68,7 +76,7 @@ Writes EXIF data to a binary output buffer.
 
 #### `clone(): ExifData`
 
-Returns a deep copy.
+Returns a deep copy, including cloned IFD directories. `ExifData.from(other)` also clones the directories rather than sharing them.
 
 ---
 
@@ -180,9 +188,45 @@ class IfdDirectory {
   readonly isEmpty: boolean;
   
   has(tag: number): boolean;
-  get(tag: number): IfdValue | undefined;
-  set(tag: number, value: IfdValue | undefined): void;
+  get(tag: number | string): IfdValue | undefined;
+  set(
+    tag: number | string,
+    value: IfdValue | number | number[] | Rational | Rational[] | TypedArray | undefined
+  ): void;
+  setGpsLocation(latitude: number, longitude: number): void;
+  copyFrom(other: IfdDirectory): void;
+  clone(): IfdDirectory;
   clear(): void;
+}
+```
+
+### Convenience getters
+
+`IfdDirectory` exposes typed accessors for the most common tags. Each getter has a
+matching `has*` predicate and, where meaningful, a setter:
+
+| Getter | Type | Tag |
+|--------|------|-----|
+| `userComment` | `string \| undefined` | 0x9286 |
+| `imageDescription` | `string \| undefined` | 0x010e |
+| `make` | `string \| undefined` | 0x010f |
+| `model` | `string \| undefined` | 0x0110 |
+| `orientation` | `number \| undefined` | 0x0112 |
+| `resolutionX` / `resolutionY` | `Rational \| undefined` | 0x011a / 0x011b |
+| `resolutionUnit` | `number \| undefined` | 0x0128 |
+| `imageWidth` / `imageHeight` | `number \| undefined` | 0x0100 / 0x0101 |
+| `software` | `string \| undefined` | 0x0131 |
+| `copyright` | `string \| undefined` | 0x8298 |
+| `gpsLatitudeRef` / `gpsLatitude` | `string` / `number` | GPS IFD |
+| `gpsLongitudeRef` / `gpsLongitude` | `string` / `number` | GPS IFD |
+| `gpsDate` | `string \| undefined` | GPS IFD |
+
+```typescript
+const exif = decodeJpgExif({ data: jpgBytes });
+if (exif) {
+  console.log(exif.imageIfd.make, exif.imageIfd.model);
+  console.log(exif.imageIfd.orientation);
+  exif.gpsIfd.setGpsLocation(51.5074, -0.1278);
 }
 ```
 
@@ -371,6 +415,10 @@ class JpegUtils {
 }
 ```
 
+JPEG segment parsing, including the APP1 EXIF and APP2 ICC segments, is covered
+in [[JPEG Internals|JPEG-Internals]]; ICC profiles are described separately in
+[[ICC Profiles|ICC-Profiles]].
+
 #### `decodeExif(bytes: Uint8Array): ExifData | undefined`
 
 Extracts EXIF data from a JPEG byte array without decoding the image.
@@ -395,6 +443,13 @@ if (exif) {
   const newJpg = utils.injectExif(exif, jpegBytes);
 }
 ```
+
+## Related Pages
+
+- [[ICC Profiles|ICC-Profiles]] -- Color profiles, separate from EXIF.
+- [[JPEG Internals|JPEG-Internals]] -- APP segments, including EXIF and ICC.
+- [[PSD Format Internals|PSD-Format]] -- Layer and resource metadata.
+- [[Decoders & Encoders|Decoders-and-Encoders]] -- Which decoders expose metadata.
 
 ---
 

@@ -112,6 +112,10 @@ Each pixel format has its own class, all implementing `Pixel`:
 | `PixelFloat64` | `float64` |
 | `PixelUndefined` | (sentinel) |
 
+In a two-channel image, channel 0 is luminance and channel 1 is alpha.
+`setRgba(r, g, b, a)` writes `r` and `a`; `p.g` and `p.b` are derived from the
+luminance, not stored separately.
+
 ---
 
 ## `PixelRangeIterator`
@@ -174,6 +178,13 @@ for (let y = 0; y < image.height; y++) {
 
 > [!TIP]
 > When processing large images, reuse a pixel object with `getPixel(x, y, pixel)` to avoid GC pressure from repeated allocations.
+
+## Related Pages
+
+- [[Color|Color]] -- Channel values inherited by pixels.
+- [[Palette|Palette]] -- Indexed color lookup.
+- [[Core Classes|Core-Classes]] -- Pixel and image-data interfaces.
+- [[MemoryImage|MemoryImage]] -- Pixel iteration and random access.
 
 ---
 

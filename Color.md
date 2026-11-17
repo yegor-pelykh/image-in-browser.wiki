@@ -179,6 +179,9 @@ class ColorUint8 implements Color {
 | `ColorRgb8 extends ColorUint8` | `Uint8Array` | 255 | No |
 | `ColorRgba8 extends ColorUint8` | `Uint8Array` | 255 | No |
 
+A two-channel color stores grayscale in the first channel and alpha in the
+second; `setRgba` writes the alpha argument there, and `a` is read from it.
+
 ### `ColorRgb8`
 
 ```typescript
@@ -252,6 +255,18 @@ ColorUtils.getLuminanceNormalized(c: Color): number;
 ColorUtils.getLuminanceRgb(r: number, g: number, b: number): number;
 ```
 
+### sRGB ↔ Linear Light
+
+```typescript
+ColorUtils.srgbToLinear(c: number): number;
+ColorUtils.linearToSrgb(c: number): number;
+```
+
+Both take and return **normalized** channel values (0.0-1.0). Values outside
+that range are extended, and negative values are mirrored. These are the
+transfer functions used by the `linearBlend` option; see
+[[Linear Light|Linear-Light]] for why and where to use it.
+
 ---
 
 ## ColorConvertOptions
@@ -298,6 +313,13 @@ const hsl = ColorUtils.rgbToHsl(255, 0, 0);
 // Pack to uint32
 const packed = ColorUtils.rgbaToUint32(255, 128, 64, 255);
 ```
+
+## Related Pages
+
+- [[Linear Light|Linear-Light]] -- sRGB-to-linear conversion and `linearBlend`.
+- [[Core Classes|Core-Classes]] -- The `Color` interface and its concrete classes.
+- [[Pixel|Pixel]] -- Positional colors used while iterating images.
+- [[Palette|Palette]] -- Indexed color tables and palette alpha.
 
 ---
 

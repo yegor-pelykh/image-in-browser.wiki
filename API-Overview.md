@@ -40,12 +40,13 @@ Format-specific:
 | `Palette` | Interface for indexed color palettes |
 | `Color` | Interface for abstract color access |
 | `Quantizer` | Interface for color quantization |
+| `IccProfile` | ICC color profile (`name`, `compression`, `data`) |
 
-→ [[MemoryImage|MemoryImage]], [[Pixel|Pixel]], [[Palette|Palette]], [[Color|Color]], [[Quantizers|Quantizers]]
+→ [[MemoryImage|MemoryImage]], [[Pixel|Pixel]], [[Palette|Palette]], [[Color|Color]], [[Quantizers|Quantizers]], [[ICC Profiles|ICC-Profiles]]
 
 ---
 
-## Color Types (12 format-specific classes)
+## Color Types (12 format classes + RGB/RGBA helpers)
 
 All implement `Color`:
 
@@ -89,7 +90,7 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 
 | Name | Description |
 |------|-------------|
-| `Filter` | Abstract class with 35+ static filter methods |
+| `Filter` | Abstract class with 40+ static filter methods |
 | `DitherKernel` | Dither algorithms (10 types) |
 | `DitherScanOrder` | Dither scan patterns |
 | `NoiseType` | Noise generation types |
@@ -100,6 +101,8 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 | `HistogramEqualizeMode` | Histogram equalization modes |
 | `SeparableKernel` | Separable convolution kernel |
 | `SeparableKernelApplyOptions` | Options for kernel application |
+
+Option interfaces: `AdjustColorOptions`, `BillboardOptions`, `BleachBypassOptions`, `BulgeDistortionOptions`, `BumpToNormalOptions`, `ChromaticAberrationOptions`, `ColorHalftone`, `ColorOffsetOptions`, `ContrastOptions`, `ConvolutionOptions`, `CopyImageChannelsOptions`, `DitherImageBayerOptions`, `DitherImageOptions`, `DotScreenOptions`, `DropShadowOptions`, `EdgeGlowOptions`, `EmbossOptions`, `GammaOptions`, `GaussianBlurOptions`, `GrayscaleOptions`, `HdrToLdrOptions`, `HexagonPixelateOptions`, `HistogramEqualizationOptions`, `HistogramStretchOptions`, `InvertOptions`, `LuminanceThresholdOptions`, `MonochromeOptions`, `NoiseOptions`, `NormalizeOptions`, `PixelateOptions`, `QuantizeOptions`, `ReinhardToneMapOptions`, `RemapColorsOptions`, `ScaleRgbaOptions`, `SeparableConvolutionOptions`, `SepiaOptions`, `SketchOptions`, `SmoothOptions`, `SobelOptions`, `SolarizeOptions`, `StretchDistortionOptions`, `VignetteOptions`
 
 → [[Filters|Filters]]
 
@@ -115,8 +118,11 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 | `TrimMode` | transparent, topLeftColor, bottomRightColor |
 | `TrimSide` | Bitmask for trim sides |
 | `ExpandCanvasPosition` | 9 positions for canvas expansion |
+| `AlphaBlockSums` | Alpha-weighted block sums for downscaling (internal helper) |
+| `CubicRows` | Reusable cubic-filter row buffers (internal helper) |
+| `OrientedSource` | Oriented width/height helper used by resize fast paths |
 
-→ [[Transform|Transform]]
+→ [[Transform|Transform]], [[Linear Light|Linear-Light]]
 
 ---
 
@@ -126,7 +132,9 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 `BmpDecoder`, `GifDecoder`, `IcoDecoder`, `JpegDecoder`, `PngDecoder`, `PnmDecoder`, `PsdDecoder`, `PvrDecoder`, `TgaDecoder`, `TiffDecoder`, `WebPDecoder`, `DibDecoder`
 
 ### Encoders (implement `Encoder` interface):
-`BmpEncoder`, `GifEncoder`, `IcoEncoder`, `JpegEncoder`, `PngEncoder`, `PvrEncoder`, `TgaEncoder`, `TiffEncoder`, `WebPEncoder`, `WinEncoder`
+`BmpEncoder`, `GifEncoder`, `IcoEncoder`, `CurEncoder`, `JpegEncoder`, `PngEncoder`, `PvrEncoder`, `TgaEncoder`, `TiffEncoder`, `WebPEncoder`, `WinEncoder`
+
+`WinEncoder` is the exported abstract base class of `IcoEncoder` and `CurEncoder`.
 
 → [[Decoders & Encoders|Decoders-and-Encoders]]
 
@@ -162,12 +170,12 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 `IcoBmpInfo`, `IcoInfo`, `IcoInfoImage`, `IcoType`
 
 ### JPEG:
-`JpegChroma`, `HuffmanNode`, `HuffmanParent`, `HuffmanValue`, `JpegAdobe`, `JpegComponent`, `JpegComponentData`, `JpegData`, `JpegFrame`, `JpegHuffman`, `JpegInfo`, `JpegJfif`, `JpegMarker`, `JpegQuantize`, `JpegScan`
+`JpegChroma`, `HuffmanNode`, `HuffmanParent`, `HuffmanTable`, `HuffmanValue`, `JpegAdobe`, `JpegComponent`, `JpegComponentData`, `JpegData`, `JpegFrame`, `JpegHuffman`, `JpegIccProfileReader`, `JpegImageWriter`, `JpegInfo`, `JpegJfif`, `JpegMarker`, `JpegQuantize`, `JpegScan`, `RestartDecode`
 
 → [[JPEG Internals|JPEG-Internals]]
 
 ### PNG:
-`PngBlendMode`, `PngCicpData`, `PngColorType`, `PngDisposeMode`, `PngFilterType`, `PngFrame`, `PngInfo`, `PngPhysicalPixelDimensions`
+`PngBlendMode`, `PngCicpData`, `PngColorType`, `PngDisposeMode`, `PngFilterType`, `PngFrame`, `PngInfo`, `PngPhysicalPixelDimensions`, `InvalidPngData`
 
 → [[PNG Internals|PNG-Internals]]
 
@@ -180,7 +188,7 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 → [[PSD Format Internals|PSD-Format]]
 
 ### PVR:
-`PvrAppleInfo`, `PvrBitUtility`, `PvrColorBoundingBox`, `PvrColorRgb`, `PvrColorRgbCore`, `PvrColorRgba`, `PvrFormat`, `PvrPacket`, `Pvr2Info`, `Pvr3Info`
+`PvrAppleInfo`, `PvrBitUtility`, `PvrColor`, `PvrColorBoundingBox`, `PvrColorRgb`, `PvrColorRgbCore`, `PvrColorRgba`, `PvrFormat`, `PvrPacket`, `Pvr2Info`, `Pvr3Info`
 
 ### TGA:
 `TgaImageType`, `TgaImageTypeLength`, `TgaInfo`, `TgaInfoInitOptions`
@@ -191,7 +199,9 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 → [[TIFF Internals|TIFF-Internals]]
 
 ### WebP:
-`VP8`, `VP8L`, `VP8BandProbas`, `VP8BitReader`, `VP8FInfo`, `VP8Filter`, `VP8FilterHeader`, `VP8FrameHeader`, `VP8LBitReader`, `VP8LColorCache`, `VP8LImageTransformType`, `VP8LInternal`, `VP8LMultipliers`, `VP8LTransform`, `VP8MB`, `VP8MBData`, `VP8PictureHeader`, `VP8Proba`, `VP8QuantMatrix`, `VP8Random`, `VP8SegmentHeader`, `VP8TopSamples`, `WebPAlpha`, `WebPBitWriter`, `WebPClSymbol`, `WebPFilters`, `WebPFormat`, `WebPFrame`, `HuffmanCode`, `HuffmanCode32`, `HuffmanCodeList`, `HuffmanTables`, `HuffmanTablesSegment`, `HuffmanTreeGroup`, `WebPInfo`, `WebPInfoInternal`
+`VP8`, `VP8L`, `VP8BandProbas`, `VP8BitReader`, `VP8BoolEncoder`, `VP8Config`, `VP8ConfigOptions`, `VP8Decimate`, `VP8EncProba`, `VP8Encoder`, `VP8EncIterator`, `VP8FInfo`, `VP8Filter`, `VP8FilterHeader`, `VP8FrameHeader`, `VP8Lossy`, `VP8Matrix`, `VP8MB`, `VP8MBData`, `VP8ModeScore`, `VP8PictureHeader`, `VP8Proba`, `VP8QuantMatrix`, `VP8Quantizers`, `VP8Random`, `VP8Residual`, `VP8SegmentInfo`, `VP8SegmentHeader`, `VP8EncState`, `VP8TokenBuffer`, `VP8TopSamples`, `VP8Yuv`, `VP8LAnalysis`, `VP8LAnalysisOptions`, `VP8LBackwardRefs`, `VP8LBitReader`, `VP8LBitWriter`, `VP8LClustering`, `VP8LColorCache`, `VP8LColorMultipliers`, `VP8LCostModel`, `VP8LCover`, `VP8LEncoder`, `VP8LHistogram`, `VP8LHuffmanCodes`, `VP8LImageTransformType`, `VP8LInternal`, `VP8LMatches`, `VP8LMetaHuffman`, `VP8LMultipliers`, `VP8LTransform`, `MBAnalyzer`, `WebPAlpha`, `WebPBitWriter`, `WebPChunk`, `WebPClSymbol`, `WebPFilters`, `WebPFormat`, `WebPFrame`, `HuffmanCode`, `HuffmanCode32`, `HuffmanCodeList`, `HuffmanTables`, `HuffmanTablesSegment`, `HuffmanTreeGroup`, `WebPInfo`, `WebPInfoInternal`
+
+Functions and constants: `encodeVP8`, `importYuv`, `computeMatches`, `optimalCover`, `maxDimension`, `maxCost`, `writeHuffmanCode`, `colorCacheKey`, `mul32`, `absBranchless`, `min2`, `nonZero`, `sar`, `signOf`, `matchLengthBits`, `maxMatchDistance`, `maxMatchLength`, `webPTag`, `vp8xFlags`, `vp8xChunkData`, `animChunkData`, `anmfChunkData`, `buildRiff`
 
 → [[WebP Internals|WebP-Internals]]
 
@@ -215,6 +225,11 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 | `MapUtils` | Abstract class | Map helper |
 | `RandomUtils` | Abstract class | Random number generation |
 | `StringUtils` | Abstract class | UTF-8 encoding |
+| `ImageUtils` | Abstract class | `circleTest`, `clipLine` geometry helpers |
+| `inflate` | Function | Bounded zlib decompression |
+| `deflateZlib` / `inflateZlib` | Function | Zlib deflate/inflate (exported aliases of the Packer functions) |
+| `getRowStride` | Function | Bytes per row for a width/channel count/format |
+| `convertFormatValue` | Function | Convert a channel value between pixel formats |
 | `Interpolation` | Enum | nearest, linear, cubic, average |
 | `TypedArray` | Type | Union of all TypedArray types |
 | `BufferEncoding` | Type | Buffer encoding string literals |
@@ -224,11 +239,28 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 
 ---
 
+## Decoding Limits
+
+| Name | Type | Description |
+|------|------|-------------|
+| `defaultMaxPixels` | `let` | Shared default pixel limit, `1 << 28` (16384 x 16384) |
+| `setDefaultMaxPixels(value)` | Function | Changes the shared default; `<= 0` disables the limit |
+| `PixelBudget` | Class | Counts pixels across animation frames and throws `LibError` past the limit |
+
+Most decoders also accept `maxPixels` as their first constructor argument; the
+GIF and WebP decoders expose a mutable `maxPixels` property instead.
+
+→ [[Decoding Limits & Errors|Decoding-Limits]]
+
+---
+
 ## Error Types
 
 | Name | Description |
 |------|-------------|
 | `LibError` | Base error class for the library, extends `Error` |
+| `InvalidPngData` | Internal error thrown by the PNG decoder for truncated rows or unknown filters |
+| `RestartDecode` | Internal control-flow error used by JPEG restart markers |
 
 ---
 
@@ -239,25 +271,36 @@ Option interfaces: `DrawLineOptions`, `DrawCircleOptions`, `DrawPixelOptions`, `
 | `OctreeQuantizer` | Class | Octree color quantization |
 | `NeuralQuantizer` | Class | Neural network quantization (NeuQuant) |
 | `BinaryQuantizer` | Class | Bilevel quantization |
+| `OctreeNode` | Class | Node in the octree (exported helper) |
+| `HeapNode` | Class | Min-heap used by the octree quantizer (exported helper) |
 | `QuantizerType` | Enum | octree, neural, binary |
 
 → [[Quantizers|Quantizers]]
 
 ---
 
-## Packer (Internal Deflate/Inflate)
+## Packer (Deflate/Inflate)
+
+`deflateZlib` and `inflateZlib` are public aliases of the Packer functions; the
+rest of the Packer module (raw deflate, binary I/O) is internal.
 
 | Name | Description |
 |------|-------------|
-| `deflate(data, opt?)` | Deflate compression |
-| `inflate(data)` | Inflate decompression |
-| `deflateRaw(...)` | Raw deflate (no zlib header) |
-| `inflate(...)` | Raw inflate |
-| `readUshort` / `writeUshort` | Binary I/O |
-| `readUint` / `writeUint` | Binary I/O |
-| `readUTF8` / `writeUTF8` / `sizeUTF8` | UTF-8 string I/O |
+| `deflateZlib(data, opt?)` | Zlib-wrapped deflate compression |
+| `inflateZlib(data, out?)` | Zlib-wrapped inflate decompression |
+| `inflate(data, maxLength)` | Bounded zlib inflate from `common/inflate` |
+| `deflateRaw` / `inflateRaw` | Raw deflate (internal, not exported) |
+| `readUshort` / `writeUshort` / `readUint` / `writeUint` | Binary I/O (internal) |
+| `readUTF8` / `writeUTF8` / `sizeUTF8` | UTF-8 string I/O (internal) |
 
 → [[Packer (Deflate/Inflate)|Packer]]
+
+## Related Pages
+
+- [[Decoding Limits & Errors|Decoding-Limits]] -- `maxPixels`, `PixelBudget`, scaled JPEG and the error contract.
+- [[ICC Profiles|ICC-Profiles]] -- `IccProfile` and per-format profile storage.
+- [[Linear Light|Linear-Light]] -- `linearBlend`, sRGB averaging and alpha-weighted sampling.
+- [[Types & Interfaces|Types-and-Interfaces]] -- Every exported interface and option type.
 
 ---
 

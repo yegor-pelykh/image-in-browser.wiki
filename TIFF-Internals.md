@@ -4,6 +4,30 @@ TIFF format internals: full entry parsing, compression enumeration, image sub-fi
 
 ---
 
+## `TiffDecoder`
+
+```typescript
+class TiffDecoder implements Decoder {
+  constructor(maxPixels?: number);
+  readonly maxPixels: number;                 // get
+  readonly info: TiffInfo | undefined;        // get
+  readonly exifData: ExifData | undefined;    // get
+  readonly numFrames: number;                 // get
+  isValidFile(bytes: Uint8Array): boolean;
+  startDecode(bytes: Uint8Array): TiffInfo | undefined;
+  decode(opt: DecoderDecodeOptions): MemoryImage | undefined;
+  decodeFrame(frameIndex: number): MemoryImage | undefined;
+}
+```
+
+Deflate streams are decompressed into buffers bounded by the expected tile size,
+and a JPEG-compressed tile is decoded with `maxPixels` set to the tile size, so a
+small tile cannot declare a huge image. See
+[[Decoding Limits & Errors|Decoding-Limits]] for the shared limit and budgets.
+The `exifData` property is described in [[EXIF Metadata|EXIF]].
+
+---
+
 ## `TiffInfo`
 
 The top-level metadata container for a TIFF file. Implements `DecodeInfo`.
@@ -73,7 +97,7 @@ constructor(p: InputBuffer<Uint8Array>)
 | `fillOrder` | `number` | Bit fill order (1 = MSB first, 2 = LSB first) |
 | `t4Options` | `number` | CCITT T4 options |
 | `t6Options` | `number` | CCITT T6 options |
-| `extraSamples` | `number \| undefined` | Extra samples type (0 = unspecified, 1 = associated alpha, 2 = unassociated alpha) |
+| `extraSamples` | `number \| undefined` | Extra samples type (0 = unspecified, 1 = associated alpha, 2 = unassociated alpha); all extra samples are counted |
 | `colorMapSamples` | `number` | Number of palette color map samples |
 | `colorMap` | `Uint16Array \| undefined` | 16-bit per channel color palette |
 | `isValid` | `boolean` | True if width and height are non-zero |
@@ -297,7 +321,8 @@ class LzwDecoder {
 | `out` | `Uint8Array` | Pre-allocated output buffer for decompressed pixels |
 
 > [!NOTE]
-> `LzwDecoder.decode()` throws `LibError` if the input data is corrupt or invalid.
+> `LzwDecoder.decode()` throws `LibError` if the input data is corrupt or invalid;
+> the full decoder error contract is in [[Decoding Limits & Errors|Decoding-Limits]].
 
 ---
 
@@ -325,6 +350,13 @@ if (info) {
   }
 }
 ```
+
+## Related Pages
+
+- [[Image Formats|Image-Formats]] -- TIFF capabilities and encoder limits.
+- [[Decoders & Encoders|Decoders-and-Encoders]] -- `TiffDecoder` and `TiffEncoder`.
+- [[PNG Internals|PNG-Internals]] -- PNG chunks, filters and APNG frames.
+- [[Common Utilities|Common-Utilities]] -- `InputBuffer` and bounded `inflate`.
 
 ---
 

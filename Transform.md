@@ -1,6 +1,6 @@
 # Transform
 
-The `Transform` abstract class provides static methods for geometric image transforms: crop, resize, rotate, flip, trim, and canvas expansion. Methods that say "copy" in the name return a new `MemoryImage`; others operate in-place and return the same image.
+The `Transform` abstract class provides static methods for geometric image transforms: crop, resize, rotate, flip, trim, canvas expansion and perspective rectification. Methods that say "copy" in the name return a new `MemoryImage`; others operate in-place and return the same image, with the exceptions noted below. Paletted images are expanded to full color where interpolation is needed, so those calls return a new image.
 
 ---
 
@@ -11,6 +11,15 @@ interface TransformOptions {
   image: MemoryImage;
 }
 ```
+
+Transforms that resample pixels (`copyResize`, `resize`, `copyRotate`,
+`copyRectify`, `copyResizeCropSquare`) accept `linearBlend?: boolean` to
+interpolate in linear light instead of sRGB. It has no effect with
+`Interpolation.nearest`. Bilinear/bicubic sampling also weights taps by alpha,
+so transparent pixels do not bleed into visible edges.
+
+`copyResize` and `resize` automatically apply the image's EXIF orientation when
+one is present. See [[Linear Light|Linear-Light]] for what `linearBlend` changes.
 
 ---
 
@@ -64,6 +73,7 @@ interface CopyResizeCropSquareOptions {
   interpolation?: Interpolation;
   radius?: number;         // Rounded corners
   antialias?: boolean;
+  linearBlend?: boolean;
 }
 ```
 
@@ -90,6 +100,7 @@ interface CopyResizeOptionsUsingWidth {
   interpolation?: Interpolation;
   maintainAspect?: boolean;
   backgroundColor?: Color;   // Padding color if aspect doesn't match
+  linearBlend?: boolean;
 }
 
 interface CopyResizeOptionsUsingHeight {
@@ -99,6 +110,7 @@ interface CopyResizeOptionsUsingHeight {
   interpolation?: Interpolation;
   maintainAspect?: boolean;
   backgroundColor?: Color;
+  linearBlend?: boolean;
 }
 ```
 
@@ -123,16 +135,23 @@ const scaled = Transform.copyResize({
 
 ### `resize(opt: ResizeOptions): MemoryImage`
 
-In-place resize. Widens or narrows the image data directly.
+Resizes in place. If the image has an EXIF orientation or `linearBlend` is used,
+the work happens on a copy and the returned image is that copy.
 
 ```typescript
 interface ResizeOptions {
   image: MemoryImage;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
+  maintainAspect?: boolean;
+  backgroundColor?: Color;
   interpolation?: Interpolation;
+  linearBlend?: boolean;
 }
 ```
+
+At least one of `width`/`height` is required; with neither, the method throws
+`LibError`.
 
 ---
 
@@ -147,11 +166,12 @@ interface CopyRotateOptions {
   image: MemoryImage;
   angle: number;            // Degrees (positive = clockwise)
   interpolation?: Interpolation;
+  linearBlend?: boolean;
 }
 ```
 
 ```typescript
-import { Transform } from 'image-in-browser';
+import { Transform, Interpolation } from 'image-in-browser';
 
 const rotated = Transform.copyRotate({
   image,
@@ -183,6 +203,32 @@ Transform.flip({ image, direction: FlipDirection.vertical });
 Transform.flip({ image, direction: FlipDirection.both });
 ```
 
+### `copyFlip(opt: FlipOptions): MemoryImage`
+
+Returns a new image flipped in the given direction; the input is unchanged.
+
+### `flipHorizontal(opt: TransformOptions): MemoryImage`
+### `flipVertical(opt: TransformOptions): MemoryImage`
+### `flipHorizontalVertical(opt: TransformOptions): MemoryImage`
+
+In-place convenience variants. Each flips all frames and returns the same image.
+
+---
+
+## Orient
+
+### `bakeOrientation(opt: TransformOptions): MemoryImage`
+
+Reads the EXIF orientation tag and returns a new image physically rotated or
+flipped to match it. If there is no orientation tag, or it is `1`, the method
+returns a copy. Use this before encoding to a format without EXIF support.
+
+```typescript
+import { Transform } from 'image-in-browser';
+
+const upright = Transform.bakeOrientation({ image });
+```
+
 ---
 
 ## Expand Canvas
@@ -203,6 +249,10 @@ interface CopyExpandCanvasOptions {
 }
 ```
 
+Provide either `newWidth`/`newHeight` or `padding`, not both. New dimensions
+must be at least as large as the source, and `toImage`, if given, must already
+have those dimensions; otherwise `LibError` is thrown.
+
 | `ExpandCanvasPosition` | Description |
 |------------------------|-------------|
 | `topLeft` | Original image in top-left |
@@ -216,15 +266,18 @@ interface CopyExpandCanvasOptions {
 | `bottomRight` | Original image in bottom-right |
 
 ```typescript
-import { copyExpandCanvas, ExpandCanvasPosition, ColorRgba8 } from 'image-in-browser';
+import { Transform, ExpandCanvasPosition, ColorRgba8 } from 'image-in-browser';
 
-const expanded = copyExpandCanvas({
+const expanded = Transform.copyExpandCanvas({
   image,
   padding: 20,
   position: ExpandCanvasPosition.center,
   backgroundColor: new ColorRgba8(255, 255, 255, 255),
 });
 ```
+
+Without a `backgroundColor`, the new area is left zero-filled: transparent for
+RGBA images and black for RGB images.
 
 ---
 
@@ -243,13 +296,14 @@ interface CopyRectifyOptions {
   bottomRight: Point;
   interpolation?: Interpolation;
   toImage?: MemoryImage;
+  linearBlend?: boolean;
 }
 ```
 
 ```typescript
-import { copyRectify, Point } from 'image-in-browser';
+import { Transform, Point, Interpolation } from 'image-in-browser';
 
-const rectified = copyRectify({
+const rectified = Transform.copyRectify({
   image,
   topLeft: new Point(100, 50),
   topRight: new Point(400, 80),
@@ -265,13 +319,15 @@ const rectified = copyRectify({
 
 ### `trim(opt: TrimOptions): MemoryImage`
 
-Trims transparent or uniformly-colored edges from the image.
+Trims transparent or uniformly-colored edges from the image, in place.
 
 ```typescript
 interface TrimOptions {
   image: MemoryImage;
   mode?: TrimMode;          // transparent, topLeftColor, bottomRightColor
   sides?: TrimSide;         // Bitmask of sides to trim
+  fuzzy?: number;           // Color tolerance 0-1 (default: 0)
+  padding?: number;         // Pixels left around the content (default: 0)
 }
 ```
 
@@ -319,6 +375,9 @@ enum Interpolation {
 | `cubic` | High | Medium | Enlarging images |
 | `average` | Good | Medium | Downscaling with anti-aliasing |
 
+The default for `copyResize`, `resize` and `copyRotate` is `nearest`; pass
+`Interpolation.linear` or `Interpolation.cubic` explicitly for smooth output.
+
 ---
 
 ## Complete Example: Image Pipeline
@@ -357,6 +416,13 @@ const final = Transform.copyRotate({
 // Encode
 const pngBytes = encodePng({ image: final });
 ```
+
+## Related Pages
+
+- [[Filters|Filters]] -- Color and effect filters.
+- [[Drawing|Drawing]] -- Drawing primitives and compositing.
+- [[Linear Light|Linear-Light]] -- Interpolation and `linearBlend`.
+- [[Examples & Cookbook|Examples-and-Cookbook]] -- Transform recipes.
 
 ---
 

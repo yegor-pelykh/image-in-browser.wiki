@@ -163,7 +163,7 @@ if (data.formatType === FormatType.float) {
 
 ### `BlendMode`
 
-Controls how source pixels are composited with destination pixels during drawing operations. Used by all `Draw.*` methods via the `blend` option.
+Controls how source pixels are composited with destination pixels during drawing operations. Used by all `Draw.*` methods via the `blend` option; see [[Drawing|Drawing]].
 
 ```typescript
 enum BlendMode {
@@ -216,8 +216,8 @@ Draw.fillCircle({
 });
 
 // Drop shadow using multiply
-Draw.fillRect({
-  image, rect: Rectangle.fromXYWH(10, 10, 50, 50),
+Draw.fillCircle({
+  image, center: new Point(60, 60), radius: 20,
   color: new ColorRgba8(0, 0, 0, 128),
   blend: BlendMode.multiply,
 });
@@ -250,17 +250,10 @@ enum CircleQuadrant {
 | `bottomRight` | 8 | Lower-right quadrant |
 | `all` | 15 | All four quadrants combined |
 
-**Usage:**
-
-```typescript
-import { CircleQuadrant, Draw, Point, ColorRgba8 } from 'image-in-browser';
-
-// Draw only top-right and bottom-right quadrants (right half-circle)
-Draw.drawCircle({
-  image, center: new Point(100, 100), radius: 50,
-  color: new ColorRgba8(255, 0, 0, 255),
-});
-```
+> [!NOTE]
+> The enum is exported, but the public `Draw.drawCircle`/`fillCircle` APIs do
+> not currently expose a `quadrants` option. It is used by the internal
+> antialiased circle routine.
 
 ---
 
@@ -292,7 +285,8 @@ Transform.flip({ image, direction: FlipDirection.both });
 
 ### `Interpolation`
 
-Pixel interpolation method for resizing, rotating, and rectify operations.
+Pixel interpolation method for resizing, rotating, and rectify operations; see
+[[Transform|Transform]] for the transforms that accept it.
 
 ```typescript
 enum Interpolation {
@@ -320,6 +314,10 @@ Transform.copyResize({
   interpolation: Interpolation.cubic,
 });
 ```
+
+> [!NOTE]
+> `copyResize`, `resize` and `copyRotate` default to `nearest`. Pass `linear`
+> or `cubic` explicitly for smooth output.
 
 ---
 
@@ -351,7 +349,8 @@ Transform.copyExpandCanvas({
 
 ### `TrimMode`
 
-Specifies what to trim when removing uniform edges.
+Specifies what to trim when removing uniform edges; see [[Transform|Transform]]
+for `Transform.trim` and its options.
 
 ```typescript
 enum TrimMode {
@@ -388,6 +387,9 @@ Transform.trim({ image, sides: TrimSide.left | TrimSide.right }); // Trim only s
 
 ## Filters
 
+These enums select behaviour in the filter methods documented in
+[[Filters|Filters]].
+
 ### `ContrastMode`
 
 Controls the algorithm used for contrast adjustment.
@@ -408,14 +410,15 @@ enum ContrastMode {
 
 ```typescript
 import { Filter, ContrastMode } from 'image-in-browser';
-Filter.contrast({ image, contrast: 1.5, mode: ContrastMode.scurve });
+Filter.contrast({ image, contrast: 150, mode: ContrastMode.scurve });
 ```
 
 ---
 
 ### `DitherKernel`
 
-Dithering algorithms for reducing color depth while preserving perceived detail.
+Dithering algorithms for reducing color depth while preserving perceived detail;
+see [[Filters|Filters]] for the dithering methods and their defaults.
 
 ```typescript
 enum DitherKernel {
@@ -442,7 +445,7 @@ enum DitherKernel {
 | `burkes` | Error diffusion | Good | Fast | Balance of speed and quality |
 | `atkinson` | Error diffusion | Good | Medium | Macintosh-style dither |
 | `bayer2x2` | Ordered dither | Low | Very fast | Retro/pixel art style |
-| `bayer4x4` | Ordered dither | Medium | Very fast | Ordered patterns |
+| `bayer4x4` | Ordered dither | Medium | Very fast | Ordered patterns; default for `ditherImageBayer` |
 | `bayer8x8` | Ordered dither | Best ordered | Fast | Large Bayer matrix |
 
 **Usage:**
@@ -451,8 +454,12 @@ enum DitherKernel {
 import { Filter, DitherKernel } from 'image-in-browser';
 
 Filter.ditherImage({ image, kernel: DitherKernel.floydSteinberg });
-Filter.ditherImage({ image, kernel: DitherKernel.bayer8x8 });
+Filter.ditherImageBayer({ image, kernel: DitherKernel.bayer8x8 });
 ```
+
+> [!NOTE]
+> `Filter.ditherImage` defaults to `floydSteinberg`; `Filter.ditherImageBayer`
+> defaults to `bayer4x4`; `Filter.quantize` defaults to `none`.
 
 ---
 
@@ -472,10 +479,16 @@ enum DitherScanOrder {
 **Usage:**
 
 ```typescript
-import { GifEncoder, DitherScanOrder } from 'image-in-browser';
+import { Filter, GifEncoder, DitherScanOrder } from 'image-in-browser';
 
-new GifEncoder({ ditherScanOrder: DitherScanOrder.serpentine });
+// Error-diffusion scan order
+Filter.ditherImage({ image, scanOrder: DitherScanOrder.hilbert });
+
+new GifEncoder({ ditherSerpentine: true });
 ```
+
+`Filter.ditherImage` defaults to `zigzag`; `serpentine: true` overrides the scan
+order. The Bayer kernels ignore the scan order.
 
 ---
 
@@ -544,6 +557,8 @@ enum QuantizeMethod {
 }
 ```
 
+`Filter.quantize` defaults to `neuralNet`.
+
 **Usage:**
 
 ```typescript
@@ -574,6 +589,8 @@ import { Filter, SolarizeMode } from 'image-in-browser';
 
 Filter.solarize({ image, threshold: 128, mode: SolarizeMode.highlights });
 ```
+
+`threshold` is on a 0-255 scale regardless of the image's pixel format.
 
 ---
 
@@ -994,6 +1011,17 @@ enum WebPFormat {
 }
 ```
 
+### `VP8Config` Rate-Distortion Levels
+
+`VP8Config` exposes the `method` thresholds as static constants:
+
+```typescript
+VP8Config.rdOptNone = 0;      // method < 3
+VP8Config.rdOptBasic = 1;     // method 3-4
+VP8Config.rdOptTrellis = 2;   // method 5
+VP8Config.rdOptTrellisAll = 3; // method 6
+```
+
 ---
 
 ## Image Core
@@ -1009,6 +1037,9 @@ enum FrameType {
 ```
 
 ### `IccProfileCompression`
+
+Compression of the data stored in an `IccProfile`; see
+[[ICC Profiles|ICC-Profiles]] for how each format uses it.
 
 ```typescript
 enum IccProfileCompression {
@@ -1026,6 +1057,8 @@ enum QuantizerType {
   binary = 2,
 }
 ```
+
+See [[Quantizers|Quantizers]] for the implementations these values select.
 
 ---
 
@@ -1086,6 +1119,13 @@ const TiffPhotometricTypeLength: number;
 ```typescript
 const IcoTypeLength: number;
 ```
+
+## Related Pages
+
+- [[Types & Interfaces|Types-and-Interfaces]] -- Interfaces and option objects that use these enums.
+- [[Filters|Filters]] -- Filter methods and their enum-valued options.
+- [[API Overview|API-Overview]] -- Categorized export index.
+- [[Examples & Cookbook|Examples-and-Cookbook]] -- Practical enum usage.
 
 ---
 
