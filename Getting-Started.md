@@ -11,7 +11,7 @@ No native compilation, no WASM, no post-install scripts.
 ```json
 {
   "dependencies": {
-    "image-in-browser": "^3.7.0"
+    "image-in-browser": "^3.8.0"
   }
 }
 ```

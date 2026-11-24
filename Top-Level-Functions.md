@@ -629,6 +629,11 @@ CUR files cannot be decoded: `IcoInfo.read` rejects `IcoType.cur`.
 #### `decodeTga(opt: DecodeMultiframeOptions): MemoryImage | undefined`
 #### `encodeTga(opt: EncodeOptions): Uint8Array`
 
+TGA decoding follows [[Decoders & Encoders|Decoders-and-Encoders]]: uncompressed
+and RLE color-mapped, true-color and 8-bit grayscale images are supported, while
+16-bit grayscale, `none` and the reserved image types return `undefined`.
+`encodeTga` writes uncompressed 24-bit RGB or 32-bit RGBA.
+
 ### PNM
 
 #### `decodePnm(opt: DecodeOptions): MemoryImage | undefined`

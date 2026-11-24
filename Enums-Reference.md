@@ -675,6 +675,11 @@ enum BmpCompressionMode {
 }
 ```
 
+The decoder reads uncompressed data and bitfields (16-bit masks and 32-bit
+`bitfields`). On the 1/4/8/16/24-bpp paths, RLE4/RLE8 and embedded JPEG/PNG are
+read as uncompressed rather than rejected, producing incorrect pixels.
+Unsupported 32-bit modes such as `alphaBitfields` and CMYK throw.
+
 ---
 
 ## GIF
@@ -846,6 +851,13 @@ enum PsdColorMode {
 }
 ```
 
+`PsdDecoder` renders `rgb`, `grayscale` and `cmyk`, always producing an
+8-bit/channel image (16-bit input is truncated to its high byte). `bitmap`,
+`indexed` and `duoTone` are rejected. The enum's numbering does not match the
+PSD spec: the spec uses 7 = multichannel, 8 = duotone and 9 = Lab, while the
+library uses 5/6/7. Standard Lab files (mode 9) are therefore rejected, and
+mode 7 is interpreted as Lab.
+
 ### `PsdFlag`
 
 ```typescript
@@ -876,6 +888,11 @@ enum PvrFormat {
 }
 ```
 
+`PvrEncoder` uses the 4bpp PVRTC routines for every `PvrFormat` value; the
+header still records the requested format, so `rgb2`/`rgba2` files are not
+readable by `PvrDecoder`. `PvrDecoder` decodes PVRTC 4bpp and the uncompressed
+PVR2 formats; PVRTC 2bpp, ETC and DXT are not decoded.
+
 ---
 
 ## TGA
@@ -898,6 +915,10 @@ enum TgaImageType {
   grayRle = 11,       // RLE grayscale
 }
 ```
+
+Only `palette`, `rgb`, `gray`, `paletteRle`, `rgbRle` and `grayRle` are
+decoded. `none` and `reserved4`-`reserved8` are rejected by `TgaInfo.isValid`
+and `TgaDecoder.isValidFile`, and `gray`/`grayRle` must use an 8-bit pixel depth.
 
 ### `TgaImageTypeLength`
 
@@ -939,6 +960,10 @@ enum TiffCompression {
   jp2000 = 34712,     // JPEG 2000
 }
 ```
+
+The decoder implements `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`,
+`oldJpeg`, `jpeg`, `zip`/`deflate` and `packBits`. The other values are listed
+for metadata but are not decoded.
 
 ### `TiffFormat`
 

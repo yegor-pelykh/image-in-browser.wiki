@@ -130,20 +130,20 @@ it and `inflateZlib`/`inflate` validate it when the whole stream is available.
 
 ---
 
-## Which Formats Use These Functions
+## Where the Codecs Use Packer and Binary I/O
 
-| Format | Function | Purpose |
-|--------|----------|---------|
-| PNG | `deflateZlib` / `inflate` | IDAT chunk compression (PNG uses zlib wrapping) |
-| TIFF | `deflateRaw` / bounded `inflate` | Deflate/zip compression (TIFF handles its own framing, compression type `deflate = 32946`) |
-| BMP | `readUshort` / `readUint` | File header parsing (file size, image offset) |
-| ICO | `readUshort` / `readUint` | ICO directory parsing |
-| GIF | `readUshort` | GIF header width/height parsing |
-| TGA | `readUshort` / `readUint` | TGA header parsing |
-| JPEG | `readUshort` | JPEG segment length parsing |
-| PNG | `readUint` / `writeUint` | CRC and chunk length I/O |
-| TIFF | `readUshort` / `readUint` | IFD entry reading |
-| PSD | `readUint` | PSD signature and resource block validation |
+| Format | Mechanism | Purpose |
+|--------|-----------|---------|
+| PNG | `deflateZlib` / `inflate` | IDAT chunk compression and bounded inflate |
+| TIFF | bounded `inflate` | Deflate/zip tiles (TIFF handles its own framing, compression type `deflate = 32946`) |
+| BMP | `InputBuffer.readUint16` / `readUint32` | File and DIB header parsing (file size, image offset) |
+| ICO | `InputBuffer.readUint16` / `readUint32` | ICO directory parsing |
+| GIF | `InputBuffer.readUint16` | GIF header width/height parsing |
+| TGA | `InputBuffer.readUint16` / `readRange` | TGA header and color map parsing |
+| JPEG | `InputBuffer.readUint16` | JPEG segment length parsing |
+| PNG | `InputBuffer.readUint32` / `OutputBuffer.writeUint32` | CRC and chunk length I/O |
+| TIFF | `InputBuffer.readUint16` / `readUint32` | IFD entry reading |
+| PSD | `InputBuffer.readUint32` | PSD signature and resource block validation |
 
 ---
 

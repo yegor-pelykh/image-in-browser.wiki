@@ -17,11 +17,15 @@ class PsdImage implements DecodeInfo {
 }
 ```
 
-The constructor validates the signature, version, channel count (1-56), depth,
-and dimensions. It rejects data that is too small to hold the planes it
-declares, and applies `maxPixels` to the image and to every layer. A value
-`<= 0` disables the pixel limit; see [[Decoding Limits & Errors|Decoding-Limits]]
-for the shared default and per-decoder limits.
+The constructor parses the header and image/layer resource blocks and validates
+the signature, version and padding. Channel count (1-56), dimensions and the
+pixel limit are checked in `decode()`; `readLayerAndMaskData` rejects data too
+small for its declared planes. A value `<= 0` disables the pixel limit; see
+[[Decoding Limits & Errors|Decoding-Limits]] for the shared default and
+per-decoder limits. `createImageFromChannels` accepts 8- and 16-bit input but
+always creates an 8-bit/channel `MemoryImage`, so 16-bit samples are truncated
+to their high byte; 16-bit RLE data is not decoded correctly. 1-bit (bitmap) and
+32-bit data cannot be rendered.
 
 ### Properties
 
@@ -36,7 +40,7 @@ for the shared default and per-decoder limits.
 | `signature` | `number \| undefined` | File signature ('8BPS') |
 | `version` | `number \| undefined` | PSD version (1 = Photoshop) |
 | `channels` | `number` | Total channel count |
-| `depth` | `number` | Bit depth (1, 8, 16, 32) |
+| `depth` | `number` | Header bit depth (1, 8, 16, 32; output is always 8-bit/channel and 16-bit input is truncated) |
 | `colorMode` | `PsdColorMode \| undefined` | Color mode |
 | `layers` | `PsdLayer[]` | All layers (top-to-bottom) |
 | `mergeImageChannels` | `PsdChannel[]` | Merged composite image channels |
@@ -49,9 +53,9 @@ for the shared default and per-decoder limits.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `decode` | `decode(): boolean` | Parses PSD structure without rendering; returns success |
-| `decodeImage` | `decodeImage(): MemoryImage \| undefined` | Decodes and returns the composite image |
-| `renderImage` | `renderImage(): MemoryImage` | Renders the full composite by blending all visible layers |
+| `decode` | `decode(): boolean` | Parses the PSD structure and builds the stored merged composite; returns success |
+| `decodeImage` | `decodeImage(): MemoryImage \| undefined` | Decodes and returns the stored merged composite |
+| `renderImage` | `renderImage(): MemoryImage` | Returns the stored merged composite; layer blending is not applied |
 | `createImageFromChannels` | `static createImageFromChannels(width, height, channelList, colorMode?, bitDepth?): MemoryImage` | Creates a MemoryImage from raw channel data |
 
 ---
@@ -113,6 +117,13 @@ enum PsdColorMode {
 }
 ```
 
+> [!IMPORTANT]
+> This enum uses the library's own numbering, which does not match the PSD
+> specification. The spec uses 7 = multichannel, 8 = duotone and 9 = Lab; the
+> library uses 5 = multichannel, 6 = duotone and 7 = Lab. As a result, standard
+> Lab PSDs (mode 9) are rejected and multichannel PSDs (mode 7) are interpreted
+> as Lab.
+
 ---
 
 ## `PsdFlag`
@@ -162,13 +173,13 @@ class PsdLayer {
 | `compression` | `number \| undefined` | Channel data compression |
 | `name` | `string \| undefined` | Layer name |
 | `channels` | `PsdChannel[]` | Layer channels (RGB + alpha + masks) |
-| `mask` | `PsdMask \| undefined` | Layer mask data |
-| `blendingRanges` | `PsdBlendingRanges \| undefined` | Blending range data |
+| `mask` | `PsdMask \| undefined` | Parsed layer mask data (not applied during decoding) |
+| `blendingRanges` | `PsdBlendingRanges \| undefined` | Parsed blending range data (not applied during decoding) |
 | `additionalData` | `Map<string, PsdLayerData>` | Additional layer metadata keyed by tag |
-| `children` | `PsdLayer[]` | Child layers (for group/folder layers) |
-| `parent` | `PsdLayer \| undefined` | Parent layer (if nested in a group) |
+| `children` | `PsdLayer[]` | Always empty; the group hierarchy is not built |
+| `parent` | `PsdLayer \| undefined` | Always undefined; the group hierarchy is not built |
 | `layerImage` | `MemoryImage \| undefined` | Decoded pixel data of this layer |
-| `effects` | `PsdEffect[]` | Layer effects (drop shadow, bevel, glow, etc.) |
+| `effects` | `PsdEffect[]` | Parsed layer effects (drop shadow, bevel, glow, etc.; not applied during decoding) |
 | `isVisible` | `boolean` | True if the `hidden` flag is not set |
 | `type` | `number` | Section type: 0 = normal, 1 = open folder, 2 = closed folder, 3 = divider |
 

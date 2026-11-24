@@ -141,7 +141,8 @@ Decodes BMP (Windows Bitmap) images.
 
 - **Format:** `ImageFormat.bmp`
 - **Bit depths:** 1, 4, 8, 16, 24, 32 bpp
-- **Compression:** RGB, RLE4, RLE8, bitfields
+- **Compression:** uncompressed data and bitfields (16-bit masks and 32-bit `bitfields`); RLE4/RLE8, embedded JPEG/PNG, CMYK compression and 32-bit `alphaBitfields` are not decoded
+- Unsupported compression is not validated on the 1/4/8/16/24-bpp paths: it is read as uncompressed and produces incorrect pixels
 - **Constructor:** `new BmpDecoder(forceRgba = false, maxPixels?)`
 
 ```typescript
@@ -235,7 +236,7 @@ const image = decoder.decode({ bytes, frameIndex: 0 });
 Decodes PNM (Portable Anymap) images: PBM (P1/P4), PGM (P2/P5), PPM (P3/P6).
 
 - **Format:** `ImageFormat.pnm`
-- **Supports:** ASCII and binary PNM variants
+- **Supports:** ASCII and binary PNM variants; 16-bit samples only in ASCII P2/P3 (binary P5/P6 read 8-bit samples)
 - **Constructor:** `new PnmDecoder(maxPixels?)`
 
 ### `PsdDecoder`
@@ -243,7 +244,11 @@ Decodes PNM (Portable Anymap) images: PBM (P1/P4), PGM (P2/P5), PPM (P3/P6).
 Decodes Adobe Photoshop PSD files.
 
 - **Format:** `ImageFormat.psd`
-- **Supports:** Layers, channels, blending, layer effects
+- **Parses:** Layers, channels, masks, blend modes and layer effects
+- **Output:** The stored merged composite; layer blending, masks and effects are not applied
+- **Color modes:** `rgb`, `grayscale` and `cmyk`; `bitmap`, `indexed` and `duoTone` are rejected. Standard Lab (mode 9) is rejected; the library's `lab` enum value (7) is also the PSD multichannel code, so mode 7 is misread as Lab
+- **Bit depths:** 8 and 16 bpp input; output is 8-bit/channel, so 16-bit samples are truncated. 16-bit RLE is not decoded correctly
+- **Alpha:** RGB/RGBA only; grayscale+alpha and CMYK+alpha merged images fail
 - **Constructor:** `new PsdDecoder(maxPixels?)` — the limit applies to the image and to each layer
 - **Properties:** `info: PsdImage | undefined`
 - → See [[PSD Format Internals|PSD-Format]] for detailed PSD information
@@ -253,7 +258,8 @@ Decodes Adobe Photoshop PSD files.
 Decodes PVR (PowerVR texture) files.
 
 - **Format:** `ImageFormat.pvr`
-- **Supports:** PVRTC 2bpp and 4bpp (RGB and RGBA), in PVR2, PVR3 and Apple containers
+- **Supports:** PVRTC 4bpp (RGB and RGBA) in PVR2, PVR3 and Apple containers, plus the uncompressed PVR2 formats (RGBA4444, RGBA5551, RGBA8888, RGB565, RGB555, RGB888, I8, AI8)
+- **Not decoded:** PVRTC 2bpp, ETC, DXT; a single surface is supported and mip levels beyond the first are not decoded
 - **Constructor:** `new PvrDecoder(maxPixels?)`
 
 ### `TgaDecoder`
@@ -261,15 +267,46 @@ Decodes PVR (PowerVR texture) files.
 Decodes TGA (Truevision Targa) images.
 
 - **Format:** `ImageFormat.tga`
-- **Supports:** Compressed and uncompressed, 8-32 bpp, RLE
+- **Image types:** color-mapped (`palette`, `paletteRle`), true-color (`rgb`, `rgbRle`) and grayscale (`gray`, `grayRle`), RLE-compressed or uncompressed
+- **Pixel depths:** 8 bpp for color-mapped and grayscale, 16/24/32 bpp for true-color
+- **Grayscale:** 8-bit grayscale decodes to a one-channel `MemoryImage`; 16-bit grayscale (grayscale+alpha) is not supported
+- **Rejected:** `none` and reserved image types 4-8; `isValidFile` returns `false` and `decode` returns `undefined`
 - **Constructor:** `new TgaDecoder(maxPixels?)`
+- **Info:** `startDecode` returns a `TgaInfo` with `imageType`, `pixelDepth`, `hasColorMap`, `colorMapDepth`, `colorMapLength`, `imageOffset` and `screenOrigin`
+
+```typescript
+import { TgaDecoder } from 'image-in-browser';
+
+const decoder = new TgaDecoder();
+const info = decoder.startDecode(tgaBytes);
+if (info !== undefined) {
+  console.log(info.imageType, info.pixelDepth, info.hasColorMap);
+  const image = decoder.decodeFrame(0);
+}
+```
+
+#### `TgaInfo` Validation
+
+`TgaInfo.isValid()`, used by `isValidFile` and `startDecode`, accepts:
+
+- `imageType` `palette`, `paletteRle`, `rgb`, `rgbRle`, `gray` or `grayRle`;
+- `pixelDepth` 8, 16, 24 or 32, where `gray`/`grayRle` must be 8;
+- color-mapped images with `colorMapType` 1, at most 256 entries and a `colorMapDepth` of 16, 24 or 32;
+- non-color-mapped images with a `colorMapType` other than 1.
+
+> [!NOTE]
+> `isValid` accepts 16-bit color-map entries and palette images with pixel
+> depths above 8, but the decoder only reads 24/32-bit entries and 8-bit palette
+> indices correctly. `decodeFrame` resets the input to the start of the image
+> data, so a frame can be decoded again from the same decoder instance.
 
 ### `TiffDecoder`
 
 Decodes TIFF images.
 
 - **Format:** `ImageFormat.tiff`
-- **Supports:** Multi-page, various compression (LZW, Deflate, PackBits, CCITT Fax, JPEG)
+- **Supports:** Multi-page; compression `none`, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP and PackBits
+- **Limitations:** Non-JPEG YCbCr is not converted or upsampled; `ExtraSamples` alpha association is not applied
 - **Constructor:** `new TiffDecoder(maxPixels?)`
 - **Properties:** `info: TiffInfo | undefined`, `exifData: ExifData | undefined`
 - → See [[TIFF Internals|TIFF-Internals]] for detailed TIFF information
@@ -429,16 +466,24 @@ const pngBytes = encoder.encode({ image });
 
 Encodes to PVR texture format.
 
+- **Output:** A PVR3 container with PVRTC 4bpp data
+- **Input:** The image must be square and a power of two
+
 ```typescript
 import { PvrEncoder } from 'image-in-browser';
 const pvrBytes = new PvrEncoder().encode({ image });
 ```
 
+> [!NOTE]
+> `PvrFormat.rgb2` and `rgba2` still use the 4bpp PVRTC routines while the
+> header keeps the requested format code. Use `auto`, `rgb4` or `rgba4` for
+> files that `PvrDecoder` can read.
+
 ### `TgaEncoder`
 
 Encodes to TGA format.
 
-- **Output:** Uncompressed 24-bit RGB or 32-bit RGBA only
+- **Output:** Uncompressed 24-bit RGB or 32-bit RGBA only, stored bottom-to-top
 - Grayscale and grayscale+alpha images are written as RGB/RGBA; palettes are expanded
 - The encoder supports a single image (`supportsAnimation` is `false`)
 

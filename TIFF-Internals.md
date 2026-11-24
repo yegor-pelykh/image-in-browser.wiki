@@ -97,7 +97,7 @@ constructor(p: InputBuffer<Uint8Array>)
 | `fillOrder` | `number` | Bit fill order (1 = MSB first, 2 = LSB first) |
 | `t4Options` | `number` | CCITT T4 options |
 | `t6Options` | `number` | CCITT T6 options |
-| `extraSamples` | `number \| undefined` | Extra samples type (0 = unspecified, 1 = associated alpha, 2 = unassociated alpha); all extra samples are counted |
+| `extraSamples` | `number \| undefined` | Extra samples type (0 = unspecified, 1 = associated alpha, 2 = unassociated alpha); parsed for metadata but not applied to decoding |
 | `colorMapSamples` | `number` | Number of palette color map samples |
 | `colorMap` | `Uint16Array \| undefined` | 16-bit per channel color palette |
 | `isValid` | `boolean` | True if width and height are non-zero |

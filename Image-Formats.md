@@ -34,13 +34,13 @@ enum ImageFormat {
 | **GIF** | Yes | Yes | Yes | 1-bit binary | 8-bit indexed |
 | **ICO** | Yes | Yes | No | Full 32-bit | 32 bpp |
 | **CUR** | No | Yes | No | Full 32-bit | 32 bpp |
-| **JPEG** | Yes | Yes | No | No | 8-bit (12-bit extended) |
+| **JPEG** | Yes | Yes | No | No | 8-bit |
 | **PNG** | Yes | Yes | Yes (APNG) | 8/16-bit | 16-bit/channel |
-| **PNM** | Yes | No | No | No | 16-bit/channel |
-| **PSD** | Yes | No | No | Full alpha | 32-bit/channel |
+| **PNM** | Yes | No | No | No | 16-bit ASCII; 8-bit binary |
+| **PSD** | Yes | No | No | RGB/RGBA alpha | 8-bit/channel |
 | **PVR** | Yes | Yes | No | Per format | Varies |
-| **TGA** | Yes | Yes | No | 8-bit | 32 bpp |
-| **TIFF** | Yes | Yes | Multi-page decode | Full alpha | 32-bit/channel |
+| **TGA** | Yes | Yes | No | 1-bit (16 bpp), 8-bit (32 bpp) | 32 bpp |
+| **TIFF** | Yes | Yes | Multi-page decode | Full alpha | 64-bit/channel (float); 32-bit int/uint |
 | **WebP** | Yes | Yes (lossless + lossy) | Yes | 8-bit | 8-bit |
 
 ---
@@ -92,13 +92,13 @@ enum ImageFormat {
 
 **Decoder:** `BmpDecoder` / `DibDecoder`
 **Encoder:** `BmpEncoder`
-**Compression modes:** `none`, `rle8`, `rle4`, `bitfields`, `jpeg`, `png`, `alphaBitfields`, `cmyk`, `cmykRle8`, `cmykRle4`
+**Compression modes (enum):** `none`, `rle8`, `rle4`, `bitfields`, `jpeg`, `png`, `alphaBitfields`, `cmyk`, `cmykRle8`, `cmykRle4`
 
-- Supports all standard BMP bit depths: 1, 4, 8, 16, 24, 32 bpp
+- Supports the standard BMP bit depths: 1, 4, 8, 16, 24, 32 bpp
 - Reads bottom-up and top-down scanline order
-- RLE4/RLE8 compression decompression
+- Decodes uncompressed data and bitfields (16-bit masks and 32-bit `bitfields`); RLE4/RLE8, embedded JPEG/PNG (BI_JPEG, BI_PNG), CMYK compression and 32-bit `alphaBitfields` are not decoded
+- The compression field is not validated on the 1/4/8/16/24-bpp paths: unsupported compression is read as uncompressed and produces incorrect pixels rather than an error
 - Bitfield masks (`BmpInfo.redMask`, `greenMask`, `blueMask`, `alphaMask`) for 16/32 bpp
-- Can read JPEG/PNG compressed BMPs (BI_JPEG, BI_PNG)
 - Encoder produces uncompressed indexed (1/4/8 bpp), 24-bit RGB and 32-bit RGBA BMPs; 24/32-bit output uses bitfields, and alpha is kept only in 32-bit output
 
 ### GIF
@@ -137,7 +137,7 @@ enum ImageFormat {
 - Baseline and progressive JPEG decoding
 - 4:4:4, 4:2:2, 4:2:0 chroma subsampling
 - YCbCr, RGB, CMYK, and grayscale color spaces
-- 8-bit and 12-bit precision
+- 8-bit sample precision; 12-bit (extended) frames are parsed but output as 8-bit data
 - Scaled decoding at 1/2, 1/4 or 1/8 size via `decodeJpg({ scale })` or `JpegDecoder`
 - ICC profile reading and writing (APP2 segments; see [[ICC Profiles|ICC-Profiles]])
 - EXIF extraction via `JpegUtils.decodeExif` (see [[EXIF Metadata|EXIF]])
@@ -155,7 +155,7 @@ enum ImageFormat {
 - Bit depths 1, 2, 4, 8, 16
 - Interlaced (Adam7) decoding
 - Full APNG (animated PNG) support with frame blending and disposal
-- tEXt/zTXt/iTXt metadata text chunks
+- tEXt metadata text chunks
 - ICC profile embedding (iCCP chunk; see [[ICC Profiles|ICC-Profiles]])
 - CICP color data (cICP chunk) for HDR/wide-gamut
 - Physical pixel dimensions (pHYs chunk)
@@ -168,7 +168,7 @@ enum ImageFormat {
 **Formats:** `PnmFormat.pbm` (bitmap), `pgm2` (PGM ASCII), `pgm5` (PGM binary), `ppm3` (PPM ASCII), `ppm6` (PPM binary)
 
 - PBM (P1/P4), PGM (P2/P5), PPM (P3/P6) variants
-- ASCII and binary PNM reading
+- ASCII and binary PNM reading; 16-bit samples work for ASCII P2/P3, while binary P5/P6 read 8-bit samples
 - No encoder for PNM
 
 ### PSD (Adobe Photoshop)
@@ -176,11 +176,11 @@ enum ImageFormat {
 **Decoder:** `PsdDecoder`
 **Key classes:** `PsdImage`, `PsdLayer`, `PsdChannel`, `PsdMask`, `PsdBlendingRanges`, layer effects
 
-- Full PSD structure parsing
-- All color modes: `bitmap`, `grayscale`, `indexed`, `rgb`, `cmyk`, `multiChannel`, `duoTone`, `lab`
-- Bit depths: 1, 8, 16, 32
-- Layer compositing with blend modes, opacity, and masks
-- Layer effects: drop shadow, inner shadow, bevel, inner/outer glow, solid fill
+- Parses the PSD header, layers, channels, masks, blend modes, image resources and layer effects
+- Color modes: `rgb`, `grayscale` and `cmyk`; `bitmap`, `indexed` and `duoTone` are rejected. The exported `PsdColorMode` numbering does not match the PSD spec (`5/6/7` instead of `7/8/9`), so standard Lab files (mode 9) are rejected and mode 7 is read as Lab
+- Input bit depths: 8 and 16 bpp; output is always 8-bit/channel, so 16-bit samples are truncated to their high byte. 16-bit RLE data is not decoded correctly
+- Alpha: RGB/RGBA alpha channels decode; grayscale+alpha and CMYK+alpha merged images are not decoded correctly
+- Decoding returns the stored merged composite; layer blending, masks and effects are parsed but not applied
 - Image resource blocks (8BIM)
 - 27 Photoshop blend mode FourCC codes
 - `PsdDecoder(maxPixels)` limits the image and every layer (see
@@ -195,9 +195,11 @@ enum ImageFormat {
 **Encoder:** `PvrEncoder`
 **Formats:** `PvrFormat.auto`, `rgb2`, `rgba2`, `rgb4`, `rgba4`
 
-- PVRTC 2bpp and 4bpp (RGB and RGBA)
-- `Pvr2Info` / `Pvr3Info` / `PvrAppleInfo` container parsing
-- Mipmap chain support
+- PVRTC 4bpp (RGB and RGBA) in PVR2, PVR3 and Apple containers
+- Uncompressed PVR2 formats: RGBA4444, RGBA5551, RGBA8888, RGB565, RGB555, RGB888, I8 and AI8
+- PVRTC 2bpp, ETC and DXT are not decoded
+- `Pvr2Info` / `Pvr3Info` / `PvrAppleInfo` container parsing; mipmap and surface counts are parsed, but a single surface is supported and mip levels beyond the first are not decoded
+- Encoder uses 4bpp PVRTC for every `PvrFormat`; `rgb2`/`rgba2` files are not readable by `PvrDecoder`
 
 ### TGA (Truevision Targa)
 
@@ -205,27 +207,29 @@ enum ImageFormat {
 **Encoder:** `TgaEncoder`
 
 - `TgaImageType`: `none`, `palette`, `rgb`, `gray`, `paletteRle`, `rgbRle`, `grayRle`
-- Color-mapped (paletted), true-color, and grayscale
-- RLE compression (decode)
-- 8, 16, 24, 32 bpp (decode)
-- Bottom-up and top-down screen origin
-- Color map support
+- Decodes color-mapped (`palette`, `paletteRle`), true-color (`rgb`, `rgbRle`) and grayscale (`gray`, `grayRle`) images
+- 8-bit color-mapped indices and 8-bit grayscale samples; 16, 24 and 32 bpp true-color
+- 8-bit grayscale decodes to a single-channel `MemoryImage`; 16-bit grayscale (grayscale+alpha) is not supported and is rejected by `isValidFile`
+- `none` and the reserved image types 4-8 are not decodable and are rejected by `isValidFile`
+- RLE compression (decode) for every supported image type
+- Color maps with up to 256 entries; 24- and 32-bit entries decode correctly, while 16-bit entries are accepted by `isValid` but decode incorrectly
+- Rows are assumed bottom-up (the TGA default); the top-down screen-origin flag is parsed but not applied
 - Encoder writes only uncompressed 24-bit RGB or 32-bit RGBA (grayscale is widened, palettes are expanded)
 
 ### TIFF (Tagged Image File Format)
 
 **Decoder:** `TiffDecoder`
 **Encoder:** `TiffEncoder`
-**Compression:** 23 compression types including `none`, `lzw`, `deflate`, `packBits`, `ccittFax3`, `ccittFax4`, `jpeg`, `jp2000`
+**Compression:** `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`, `oldJpeg`, `jpeg`, `zip`/`deflate`, `packBits` (the `TiffCompression` enum also lists codes that are not decoded)
 
 - Multi-page/multi-frame TIFF decoding; the encoder writes a single uncompressed page
 - Both big-endian (MM) and little-endian (II) byte order
 - Tiled and stripped image organization
-- All photometric interpretations: grayscale, RGB, palette, CMYK, YCbCr, CIE Lab, ICC Lab
-- Sample formats: unsigned integer, signed integer, float
+- Photometric types: grayscale (white/black is zero), RGB, palette, transparency mask, CMYK and JPEG-compressed YCbCr; non-JPEG YCbCr is read as raw samples without YCbCr-to-RGB conversion or chroma upsampling. Other 8-bit-aligned types are read as generic samples
+- Sample formats: unsigned integer, signed integer, float (up to 64 bits)
 - CCITT Group 3 (1D/2D) and Group 4 fax decompression
 - LZW decompression
-- Separate associated/unassociated alpha channel
+- `ExtraSamples` is parsed but not applied; alpha values are used as stored, with no associated-alpha unpremultiplication
 - 16-bit per sample color maps
 
 → See [[TIFF Internals|TIFF-Internals]] for codec internals.
@@ -251,16 +255,16 @@ enum ImageFormat {
 
 | Format | Compression Methods | Notes |
 |--------|---------------------|-------|
-| BMP | None, RLE4, RLE8, Bitfields, JPEG, PNG | Encoder: uncompressed only |
+| BMP | None, Bitfields | RLE4/RLE8 and embedded JPEG/PNG are read as uncompressed (not rejected); 32-bit `alphaBitfields` and CMYK modes are unsupported; encoder: uncompressed only |
 | GIF | LZW | Palette-based, 256 colors max per frame |
 | ICO | BMP or PNG payload | `encodeImages` for multi-resolution |
 | JPEG | DCT + Huffman | Quality 0-100, chroma 4:4:4 or 4:2:0 |
 | PNG | Deflate (zlib) | Level 0-9, 5 filter types |
 | PNM | None (raw) or ASCII | Read-only |
 | PSD | None or PackBits RLE | Read-only |
-| PVR | PVRTC, ETC, DXT | GPU texture formats |
+| PVR | PVRTC 4bpp, uncompressed PVR2 | PVRTC 2bpp, ETC and DXT are not decoded |
 | TGA | None or RLE | Encoder: uncompressed 24/32-bit only |
-| TIFF | None, LZW, Deflate, PackBits, CCITT Fax 3/4, JPEG, JPEG 2000, +16 more | Encoder: uncompressed single page |
+| TIFF | None, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP, PackBits | Encoder: uncompressed single page |
 | WebP | VP8 (lossy), VP8L (lossless) | Encoder: both, lossless by default |
 
 ---

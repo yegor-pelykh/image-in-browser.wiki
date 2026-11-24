@@ -175,7 +175,7 @@ class JpegFrame {
 |----------|-------------|
 | `components` | Map of component ID to JpegComponent |
 | `componentsOrder` | Component IDs in scan order |
-| `extended` | True for 12-bit precision (extended DCT) |
+| `extended` | True for an extended sequential (SOF1) frame |
 | `progressive` | True for progressive JPEG (multiple scans) |
 | `precision` | Sample precision (8 or 12) |
 | `scanLines` | Number of scan lines (image height) |

@@ -631,7 +631,7 @@ if (info) {
 - [[ICC Profiles|ICC-Profiles]] -- The `ICCP` chunk and extended container.
 - [[JPEG Internals|JPEG-Internals]] -- Another block-based lossy codec.
 - [[PNG Internals|PNG-Internals]] -- Another chunk-based lossless codec.
-- [[PSD Format Internals|PSD-Format]] -- Layer compositing internals.
+- [[PSD Format Internals|PSD-Format]] -- PSD structure, channel and layer records.
 
 ---
 

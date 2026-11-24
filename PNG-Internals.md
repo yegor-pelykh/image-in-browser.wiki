@@ -72,7 +72,7 @@ class PngInfo implements DecodeInfo {
 | `iccpName` | `string` | get/set | ICC profile name |
 | `iccpCompression` | `number` | get/set | ICC profile compression method |
 | `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data (deflate-compressed; see [[ICC Profiles|ICC-Profiles]]) |
-| `textData` | `Map<string, string>` | get | Text metadata from tEXt/zTXt/iTXt chunks |
+| `textData` | `Map<string, string>` | get | Text metadata from tEXt chunks |
 | `pixelDimensions` | `PngPhysicalPixelDimensions \| undefined` | get/set | Physical pixel dimensions from pHYs chunk |
 | `cicpData` | `PngCicpData \| undefined` | get/set | CICP data from cICP chunk |
 | `repeat` | `number` | get/set | Animation repeat count |
