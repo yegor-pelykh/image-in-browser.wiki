@@ -25,9 +25,9 @@
 - **[[ICC Profiles|ICC-Profiles]]** -- Color profiles for JPEG, PNG and WebP
 - **[[PSD Format Internals|PSD-Format]]** -- PSD metadata classes and layer effects
 - **[[WebP Internals|WebP-Internals]]** -- VP8/VP8L decoding and encoding internals
-- **[[JPEG Internals|JPEG-Internals]]** -- JPEG markers, frames, Huffman, ICC, scaled decoding
+- **[[JPEG Internals|JPEG-Internals]]** -- JPEG markers, color modes, frames, Huffman, ICC, scaled decoding, chroma upsampling
 - **[[PNG Internals|PNG-Internals]]** -- PNG frames, filters, CICP data, decoder limits
-- **[[TIFF Internals|TIFF-Internals]]** -- TIFF entries, compression, fax decoding
+- **[[TIFF Internals|TIFF-Internals]]** -- TIFF entries, compression, JPEGTables and planar JPEG, fax decoding
 - **[[Common Utilities|Common-Utilities]]** -- Points, rectangles, buffers, CRC32, zlib, math
 - **[[Types & Interfaces|Types-and-Interfaces]]** -- Complete interface reference
 - **[[Enums Reference|Enums-Reference]]** -- All enums and their values
@@ -42,7 +42,7 @@
 
 | Format | Decode | Encode | Animation | Alpha |
 |--------|--------|--------|-----------|-------|
-| JPEG   | Yes | Yes | No | No |
+| JPEG   | Yes | Yes | No | Yes (decode only) |
 | PNG    | Yes | Yes | Yes (APNG) | Yes |
 | GIF    | Yes | Yes | Yes | Yes (binary) |
 | WebP   | Yes | Yes (lossless + lossy) | Yes | Yes |
@@ -68,7 +68,8 @@ CUR is an ICO-family container: it is written by `CurEncoder` and cannot be deco
 - **15 geometric transforms** -- Crop, resize, rotate, flip, trim, expand canvas, rectify
 - **2D drawing primitives** -- Lines, circles, rects, polygons, flood fill, compositing (15 blend modes)
 - **Linear-light blending** -- Optional `linearBlend` averaging/blending in physical light instead of sRGB
-- **Multi-page TIFF** -- Decode pages and encode every frame as a page
+- **Multi-page TIFF** -- Decode pages, JPEGTables/planar JPEG compression, and encode every frame as a page
+- **JPEG color modes** -- Grayscale, grayscale+alpha, YCbCr, RGB, RGBA, CMYK, and Adobe YCCK decoding
 - **EXIF metadata** -- Full read/write/inject support
 - **Color quantization** -- Octree, neural net, and binary quantizers
 - **Decode guards** -- `maxPixels` limits, scaled JPEG decoding, and `LibError` on malformed data

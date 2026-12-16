@@ -367,6 +367,11 @@ Scaled decoding reads the DCT coefficients at reduced resolution, so it is much
 faster and uses less memory than decoding and resizing. The decoded size is the
 JPEG size divided by `scale`, rounded up.
 
+`decodeJpg` recognizes grayscale, grayscale+alpha, YCbCr, RGB, RGBA, CMYK and
+Adobe YCCK color modes, using libjpeg's triangle filter for subsampled chroma.
+At `scale: 8` box upsampling is always used; to request box replication at
+other scales, use `new JpegDecoder(undefined, 1, false)`.
+
 ```typescript
 import { decodeJpg } from 'image-in-browser';
 
@@ -574,7 +579,10 @@ const small = encodeWebP({ image, lossless: false, quality: 75 });
 
 > [!NOTE]
 > The TIFF encoder writes one uncompressed strip per page. Multi-page images
-> produce one IFD per frame with `SubfileType = 2` and `PageNumber` tags; see
+> produce one IFD per frame with `SubfileType = 2` and `PageNumber` tags; tiny
+> frames (`<= 4` bytes of pixel data) are padded so `StripOffsets` is written
+> out-of-line. Decoding supports JPEG-compressed strips/tiles with
+> `JPEGTables` and planar JPEG. See
 > [[Decoders & Encoders|Decoders-and-Encoders]] and [[TIFF Internals|TIFF-Internals]].
 
 ### BMP
@@ -650,9 +658,12 @@ and RLE color-mapped, true-color and 8-bit grayscale images are supported, while
 
 #### `decodePnm(opt: DecodeOptions): MemoryImage | undefined`
 
-Decodes PBM P1, PGM (P2/P5) and PPM (P3/P6). Binary P5/P6 files with
-`maxval > 255` read two big-endian bytes per sample into a 16-bit image;
-binary PBM (P4) is not recognized. See [[Decoders & Encoders|Decoders-and-Encoders]].
+Decodes PBM (P1/P4), PGM (P2/P5) and PPM (P3/P6). PBM uses 1 = black and 0 =
+white, and binary P4 rows are packed MSB-first. Binary P5/P6 files with
+`maxval > 255` read two big-endian bytes per sample into a 16-bit image.
+Samples are clamped to `0..maxval` and scaled to the selected output format's
+range; the header accepts any PNM whitespace and `#` comments. See
+[[Decoders & Encoders|Decoders-and-Encoders]].
 
 *(No PNM encoder)*
 

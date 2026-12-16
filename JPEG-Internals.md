@@ -1,6 +1,6 @@
 # JPEG Internals
 
-Complete internal JPEG codec API: marker enumeration, frame structure, component decoding, huffman tables, quantization tables, JFIF/Adobe metadata, ICC profiles (see [[ICC Profiles|ICC-Profiles]]), EXIF metadata (see [[EXIF Metadata|EXIF]]), scan decoding, scaled decoding, and the inverse DCT pipeline.
+Complete internal JPEG codec API: marker enumeration, color mode detection, frame structure, component decoding, huffman tables, quantization tables, JFIF/Adobe metadata, ICC profiles (see [[ICC Profiles|ICC-Profiles]]), EXIF metadata (see [[EXIF Metadata|EXIF]]), scan decoding, scaled decoding, chroma upsampling, and the inverse DCT pipeline.
 
 ---
 
@@ -108,6 +108,7 @@ class JpegData {
   readonly scaledHeight: number;
   maxPixels: number;
   scale: number;
+  fancyUpsampling: boolean;
 
   // Methods
   static toFix(val: number): number;
@@ -124,7 +125,7 @@ class JpegData {
 | `validate(bytes)` | Checks that `bytes` starts with SOI and contains a supported SOF0/SOF1/SOF2 marker and an SOS marker |
 | `readInfo(bytes)` | Parses header-only metadata without decoding pixels |
 | `read(bytes)` | Full decode: parses all segments, builds huffman trees, reads scans |
-| `decodeImage(bytes)` | Reads and renders in one step; honors `maxPixels` and `scale` |
+| `decodeImage(bytes)` | Reads and renders in one step; honors `maxPixels`, `scale` and `fancyUpsampling` |
 | `getImage()` | Renders already-decoded DCT coefficients into a MemoryImage |
 | `toFix(val)` | Conversion helper for fixed-point arithmetic |
 
@@ -132,10 +133,72 @@ class JpegData {
 |----------|-------------|
 | `maxPixels` | Maximum `width * height`; larger images throw `LibError` |
 | `scale` | Downscale factor 1, 2, 4 or 8 applied while decoding |
+| `fancyUpsampling` | Whether subsampled chroma is upsampled with libjpeg's triangle filter (default `true`); set `false` for sample replication in boxes. Box upsampling is always used when `scale === 8`. |
 | `scaledWidth` / `scaledHeight` | Output size after `scale` |
 
 See [[Decoding Limits & Errors|Decoding-Limits]] for scaled decoding and the
 pixel budget.
+
+---
+
+## JPEG Color Modes
+
+### `JpegColorMode` Enum
+
+Identifies how the components in a JPEG frame are stored. Exported from `src/index.ts`.
+
+```typescript
+enum JpegColorMode {
+  grayscale = 0,       // Single grayscale component
+  grayscaleAlpha = 1,  // Grayscale and alpha components
+  rgb = 2,             // RGB components stored directly
+  yCbCr = 3,           // YCbCr components converted to RGB
+  rgba = 4,            // RGBA components stored directly
+  cmyk = 5,            // CMYK components without an Adobe marker
+  adobeCmyk = 6,       // Adobe CMYK components (transform code 0)
+  adobeYcck = 7,       // Adobe YCCK components (non-zero transform code)
+}
+```
+
+| Mode | Output | Conversion |
+|------|--------|------------|
+| `grayscale` | 3-channel RGB | Replicates the single component to R, G and B |
+| `grayscaleAlpha` | 4-channel RGBA | Replicates component 0 to R, G and B; alpha is component 1 |
+| `rgb` | 3-channel RGB | Copies the three components directly |
+| `yCbCr` | 3-channel RGB | Converts Y, Cb, Cr to RGB |
+| `rgba` | 4-channel RGBA | Copies the four components directly |
+| `cmyk` | 3-channel RGB | Converts non-Adobe CMYK (`r = round((255 - c) * (255 - k) / 255)`, and likewise for G and B) |
+| `adobeCmyk` | 3-channel RGB | Adobe CMYK convention: `r = (c * k) >> 8`, likewise for G and B (channels are stored inverted) |
+| `adobeYcck` | 3-channel RGB | Converts Y, Cb, Cr to inverted RGB, then multiplies by the K component like Adobe CMYK |
+
+### `getJpegColorMode()`
+
+```typescript
+function getJpegColorMode(
+  componentsOrder: Array<number> | undefined,
+  adobe: JpegAdobe | undefined
+): JpegColorMode | undefined;
+```
+
+Determines the color mode from the frame's component identifiers and optional
+Adobe APP14 marker. Returns `undefined` when the component order is missing or
+the component count/layout is unsupported. `JpegData.readSOS` rejects such
+frames with `LibError`, and `JpegImageWriter` rejects them with `LibError`.
+
+| Components | Marker / identifiers | Result |
+|------------|----------------------|--------|
+| 1 | — | `grayscale` |
+| 2 | — | `grayscaleAlpha` |
+| 3 | Adobe, `transformCode === 1` | `yCbCr` |
+| 3 | Adobe, other `transformCode` | `rgb` |
+| 3 | No Adobe, identifiers `'R'`, `'G'`, `'B'` (0x52, 0x47, 0x42) | `rgb` |
+| 3 | No Adobe, any other identifiers | `yCbCr` |
+| 4 | Adobe, `transformCode === 0` | `adobeCmyk` |
+| 4 | Adobe, non-zero `transformCode` | `adobeYcck` |
+| 4 | No Adobe, identifiers `'C'`, `'M'`, `'Y'`, `'K'` (0x43, 0x4d, 0x59, 0x4b) | `cmyk` |
+| 4 | No Adobe, identifiers `0`, `1`, `2`, `3` | `rgba` |
+| 4 | No Adobe, any other identifiers | `undefined` |
+| 0 or > 4 | — | `undefined` |
 
 ---
 
@@ -381,7 +444,13 @@ class HuffmanTable {
 ## `JpegImageWriter`
 
 Converts decoded component lines into the output `MemoryImage`, optionally in
-bands as rows are decoded. It bakes the EXIF orientation into the image.
+bands as rows are decoded. It bakes the EXIF orientation into the image and uses
+`getJpegColorMode()` to choose the output layout: 3-channel RGB for grayscale,
+YCbCr, RGB, CMYK and Adobe YCCK, and 4-channel RGBA for grayscale-alpha and
+RGBA. Subsampled chroma is upsampled with libjpeg's triangle filter when
+`jpeg.fancyUpsampling` is true and `jpeg.scale !== 8`; otherwise samples are
+replicated in boxes. A row that needs a vertical neighbour line from the next
+band is deferred until that band is decoded.
 
 ```typescript
 class JpegImageWriter {
@@ -473,7 +542,7 @@ class JpegAdobe {
   readonly version: number;
   readonly flags0: number;
   readonly flags1: number;
-  readonly transformCode: number;   // Color transform: 0 = unknown, 1 = YCbCr, 2 = YCCK
+  readonly transformCode: number;   // Color transform: 0 = CMYK/unknown, 1 = YCbCr, 2 = YCCK
 }
 ```
 
@@ -500,20 +569,28 @@ class JpegInfo implements DecodeInfo {
 ## Full Decode Pipeline
 
 ```typescript
-import { JpegDecoder, JpegData, JpegMarker, JpegQuantize } from 'image-in-browser';
+import {
+  JpegColorMode, JpegData, JpegDecoder, getJpegColorMode,
+} from 'image-in-browser';
 
 const decoder = new JpegDecoder();
 const image = decoder.decode({ bytes: jpegBytes });
+
+// Box chroma upsampling instead of the default triangle filter:
+const boxy = new JpegDecoder(undefined, 1, false).decode({ bytes: jpegBytes });
 
 // Or use low-level JpegData directly:
 const jpeg = new JpegData();
 jpeg.maxPixels = 1 << 26;
 jpeg.scale = 2;
+jpeg.fancyUpsampling = true;
 const renderedImage = jpeg.decodeImage(jpegBytes);
 
 console.log(`JFIF: ${jpeg.jfif?.majorVersion}.${jpeg.jfif?.minorVersion}`);
 console.log(`Adobe transform: ${jpeg.adobe?.transformCode}`);
 console.log(`Components: ${jpeg.components.length}`);
+const mode = getJpegColorMode(jpeg.frame?.componentsOrder, jpeg.adobe);
+console.log(`Color mode: ${mode !== undefined ? JpegColorMode[mode] : 'unsupported'}`);
 console.log(`Progressive: ${jpeg.frame?.progressive}`);
 console.log(`MCUs: ${jpeg.frame?.mcusPerLine}x${jpeg.frame?.mcusPerColumn}`);
 console.log(`Scaled size: ${jpeg.scaledWidth}x${jpeg.scaledHeight}`);

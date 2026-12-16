@@ -175,7 +175,9 @@ layout and codec tags before writing its own uncompressed strip layout:
 and `JPEGTables` (`0x015b`). The encoder then writes its own `Compression`,
 `RowsPerStrip`, `StripOffsets`/`StripByteCounts`, `ExtraSamples` for alpha,
 `ColorMap` for palette images, and `SubfileType`/`PageNumber` for multi-page
-output.
+output. If a frame has 4 bytes or fewer of raw pixel data, the strip payload is
+padded to 5 bytes so `StripOffsets` is written out-of-line as an offset;
+`StripByteCounts` still records the true pixel byte count.
 
 ---
 

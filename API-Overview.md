@@ -170,7 +170,7 @@ Option interfaces: `AdjustColorOptions`, `BillboardOptions`, `BleachBypassOption
 `IcoBmpInfo`, `IcoInfo`, `IcoInfoImage`, `IcoType`
 
 ### JPEG:
-`JpegChroma`, `HuffmanNode`, `HuffmanParent`, `HuffmanTable`, `HuffmanValue`, `JpegAdobe`, `JpegComponent`, `JpegComponentData`, `JpegData`, `JpegFrame`, `JpegHuffman`, `JpegIccProfileReader`, `JpegImageWriter`, `JpegInfo`, `JpegJfif`, `JpegMarker`, `JpegQuantize`, `JpegScan`, `RestartDecode`
+`JpegChroma`, `HuffmanNode`, `HuffmanParent`, `HuffmanTable`, `HuffmanValue`, `JpegAdobe`, `JpegColorMode`, `JpegComponent`, `JpegComponentData`, `JpegData`, `JpegFrame`, `JpegHuffman`, `JpegIccProfileReader`, `JpegImageWriter`, `JpegInfo`, `JpegJfif`, `JpegMarker`, `JpegQuantize`, `JpegScan`, `RestartDecode`, `getJpegColorMode`
 
 → [[JPEG Internals|JPEG-Internals]]
 

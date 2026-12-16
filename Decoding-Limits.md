@@ -55,7 +55,7 @@ Most decoders take `maxPixels` as a constructor argument:
 |---------|-------------|
 | `BmpDecoder` | `constructor(forceRgba = false, maxPixels?: number)` |
 | `IcoDecoder` | `constructor(maxPixels?: number)` |
-| `JpegDecoder` | `constructor(maxPixels?: number, scale = 1)` |
+| `JpegDecoder` | `constructor(maxPixels?: number, scale = 1, fancyUpsampling = true)` |
 | `PngDecoder` | `constructor(maxPixels?: number)` |
 | `PnmDecoder` | `constructor(maxPixels?: number)` |
 | `PsdDecoder` | `constructor(maxPixels?: number)` |
@@ -121,7 +121,10 @@ const quarter = decoder.decode({ bytes: jpgBytes });
 ```
 
 `scale` must be `1`, `2`, `4` or `8`; any other value makes the constructor
-throw `LibError`.
+throw `LibError`. At `scale = 8`, subsampled chroma is always upsampled by
+sample replication; at other scales the triangle filter is used by default and
+can be disabled with the `JpegDecoder` constructor's third argument
+(`fancyUpsampling = false`) or `JpegData.fancyUpsampling`.
 
 ---
 

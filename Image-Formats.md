@@ -34,9 +34,9 @@ enum ImageFormat {
 | **GIF** | Yes | Yes | Yes | 1-bit binary | 8-bit indexed |
 | **ICO** | Yes | Yes | No | Full 32-bit | 32 bpp |
 | **CUR** | No | Yes | No | Full 32-bit | 32 bpp |
-| **JPEG** | Yes | Yes | No | No | 8-bit |
+| **JPEG** | Yes | Yes | No | RGBA / grayscale+alpha (decode only) | 8-bit |
 | **PNG** | Yes | Yes | Yes (APNG) | 8/16-bit | 16-bit/channel |
-| **PNM** | Yes | No | No | No | 16-bit (ASCII and binary P5/P6) |
+| **PNM** | Yes | No | No | No | 16-bit (PGM/PPM; 1-bit PBM) |
 | **PSD** | Yes | No | No | RGB/RGBA alpha | 8-bit/channel |
 | **PVR** | Yes | Yes | No | Per format | Varies |
 | **TGA** | Yes | Yes | No | 1-bit (16 bpp), 8-bit (32 bpp) | 32 bpp |
@@ -138,7 +138,8 @@ enum ImageFormat {
 
 - Baseline and progressive JPEG decoding
 - 4:4:4, 4:2:2, 4:2:0 chroma subsampling
-- YCbCr, RGB, CMYK, and grayscale color spaces
+- Color modes: grayscale, grayscale+alpha, YCbCr, RGB, RGBA, CMYK (plain `C`/`M`/`Y`/`K` components or Adobe transform 0), and Adobe YCCK; grayscale decodes to 3-channel RGB, while grayscale+alpha and RGBA decode to 4-channel RGBA
+- Subsampled chroma is upsampled with libjpeg's triangle filter by default; sample-replication box upsampling is available via `new JpegDecoder(..., 1, false)` or `JpegData.fancyUpsampling = false`, and is always used at 1/8 scale
 - 8-bit sample precision; 12-bit (extended) frames are parsed but output as 8-bit data
 - Progressive AC refinement handles correction bits for negative coefficients like baseline decoding
 - Scaled decoding at 1/2, 1/4 or 1/8 size via `decodeJpg({ scale })` or `JpegDecoder`
@@ -169,11 +170,14 @@ enum ImageFormat {
 ### PNM (Portable Anymap)
 
 **Decoder:** `PnmDecoder`
-**Formats:** `PnmFormat.pbm` (bitmap), `pgm2` (PGM ASCII), `pgm5` (PGM binary), `ppm3` (PPM ASCII), `ppm6` (PPM binary)
+**Formats:** `PnmFormat.pbm` (PBM P1), `pbm4` (PBM P4), `pgm2` (PGM ASCII), `pgm5` (PGM binary), `ppm3` (PPM ASCII), `ppm6` (PPM binary)
 
-- PBM P1, PGM (P2/P5) and PPM (P3/P6) variants; binary PBM (P4) is not recognized
-- ASCII P2/P3 parse decimal samples; binary P5/P6 read 8-bit samples for `maxval <= 255` and big-endian 16-bit samples for `maxval > 255`
-- Output format is selected from `maxval` (`Format.uint1` through `Format.uint16`)
+- PBM P1/P4, PGM (P2/P5) and PPM (P3/P6) variants are recognized
+- Header tokens are separated by any PNM whitespace and `#` comments run to the end of the line; adjacent P1 bit digits without spaces are accepted
+- PBM uses 1 = black and 0 = white; binary P4 rows are packed most-significant bit first and padded to whole bytes
+- ASCII P2/P3 parse decimal samples; binary P5/P6 read 8-bit samples for `maxval <= 255` and big-endian 16-bit samples for `maxval > 255`. Values are clamped to `0..maxval` and scaled to the selected output format's full range
+- Output format is selected from `maxval` (`Format.uint1` through `Format.uint16`); `maxval` must be between 1 and 65535
+- Binary data starts after a single whitespace byte (which need not be a newline), and its length is checked up front; truncated data throws `LibError`
 - No encoder for PNM
 
 ### PSD (Adobe Photoshop)
@@ -234,9 +238,11 @@ enum ImageFormat {
 - Sample formats: unsigned integer, signed integer, float (up to 64 bits)
 - CCITT Group 3 (1D/2D, including alternating 1D/2D lines) and Group 4 fax decompression
 - LZW decompression, including pre-libtiff-5 LSB-first bit packing and code-width change points
-- PackBits decompression handles partial final strips; old-style JPEG strips whose scan is split across strips are joined into one JPEG stream with restart markers when needed
+- PackBits decompression handles partial final strips; old-style JPEG strips whose scan is split across strips are joined into one JPEG stream with restart markers when needed (old-style JPEG uses box chroma upsampling)
+- JPEG-compressed strips and tiles reuse DQT/DHT/DRI tables from the `JPEGTables` tag (`0x015b`) when present and clip edge tiles/strips to the image; new-style JPEG uses triangle-filter chroma upsampling
+- Planar JPEG (`PlanarConfiguration = 2`, `Compression = jpeg`) decodes independent single-component planes for RGB, 8-bit grayscale and CMYK (converted to RGB) layouts
 - `ExtraSamples` is parsed but not applied during decoding; alpha values are used as stored, with no associated-alpha unpremultiplication. The encoder writes `ExtraSamples = 2` (unassociated alpha) for 2/4-channel non-palette frames
-- Encoder: uncompressed strips, 16-bit palette `ColorMap`, HDR converted to 8-bit, copied source EXIF layout/codec tags stripped so the written strip layout is consistent
+- Encoder: uncompressed strips, 16-bit palette `ColorMap`, HDR converted to 8-bit, copied source EXIF layout/codec tags stripped so the written strip layout is consistent; frames with 4 bytes or fewer of raw pixels are padded to 5 bytes so `StripOffsets` is written out-of-line
 - 16-bit per sample color maps
 
 → See [[TIFF Internals|TIFF-Internals]] for codec internals.
@@ -265,13 +271,13 @@ enum ImageFormat {
 | BMP | None, Bitfields | RLE4/RLE8 and embedded JPEG/PNG are read as uncompressed (not rejected); 32-bit `alphaBitfields` and CMYK modes are unsupported; encoder: uncompressed, 24-bit uses `BI_RGB`, 16/32-bit use bitfields |
 | GIF | LZW | Palette-based, 256 colors max per frame; encoder converts non-uint8 frames before quantizing |
 | ICO | BMP or PNG payload | `encodeImages` for multi-resolution |
-| JPEG | DCT + Huffman | Quality 1-100 (clamped), chroma 4:4:4 or 4:2:0; encoder flattens alpha and writes 3-component YCbCr |
+| JPEG | DCT + Huffman | Quality 1-100 (clamped), chroma 4:4:4 or 4:2:0; encoder flattens alpha and writes 3-component YCbCr; decoder reads grayscale/grayscale+alpha/RGB/YCbCr/RGBA/CMYK/Adobe YCCK and supports triangle or box chroma upsampling |
 | PNG | Deflate (zlib) | Level 0-9, 5 filter types |
-| PNM | None (raw) or ASCII | Read-only; binary P5/P6 supports 8-bit and 16-bit big-endian samples |
+| PNM | None (raw) or ASCII | Read-only; P1-P6 including binary P4; binary P5/P6 supports 8-bit and 16-bit big-endian samples; samples scaled from `0..maxval` |
 | PSD | None or PackBits RLE | Read-only |
 | PVR | PVRTC 4bpp, uncompressed PVR2 | PVRTC 2bpp, ETC and DXT are not decoded |
 | TGA | None or RLE | Encoder: uncompressed 24/32-bit only |
-| TIFF | None, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP, PackBits | Encoder: uncompressed multi-page (frames as pages; `singleFrame` for one page) |
+| TIFF | None, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG (including `JPEGTables` and planar JPEG), Deflate/ZIP, PackBits | Encoder: uncompressed multi-page (frames as pages; `singleFrame` for one page) |
 | WebP | VP8 (lossy), VP8L (lossless) | Encoder: both, lossless by default |
 
 ---

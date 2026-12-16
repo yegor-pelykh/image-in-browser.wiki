@@ -75,7 +75,7 @@ Most decoders take `maxPixels` as their first constructor argument:
 |---------|-------------|
 | `BmpDecoder` | `constructor(forceRgba = false, maxPixels?: number)` |
 | `IcoDecoder` | `constructor(maxPixels?: number)` |
-| `JpegDecoder` | `constructor(maxPixels?: number, scale = 1)` |
+| `JpegDecoder` | `constructor(maxPixels?: number, scale = 1, fancyUpsampling = true)` |
 | `PngDecoder` | `constructor(maxPixels?: number)` |
 | `PnmDecoder` | `constructor(maxPixels?: number)` |
 | `PsdDecoder` | `constructor(maxPixels?: number)` |
@@ -196,19 +196,26 @@ Decodes JPEG images.
 
 - **Format:** `ImageFormat.jpg`
 - **Supports:** Baseline, progressive, 4:4:4, 4:2:2, 4:2:0 subsampling
-- **Color spaces:** YCbCr, RGB, CMYK (limited), grayscale
-- **Constructor:** `new JpegDecoder(maxPixels?, scale = 1)`
+- **Color modes:** grayscale, grayscale+alpha, YCbCr, RGB, RGBA, CMYK (plain `C`/`M`/`Y`/`K` components or Adobe transform 0), and Adobe YCCK. Grayscale decodes to 3-channel RGB; grayscale+alpha and RGBA decode to 4-channel RGBA; CMYK/YCCK are converted to RGB. Unsupported component layouts throw `LibError`.
+- **Constructor:** `new JpegDecoder(maxPixels?, scale = 1, fancyUpsampling = true)`
 - **Properties:** `maxPixels`, `scale`
 
 `scale` may be 1, 2, 4 or 8 and decodes the image at a reduced size while
 reading the DCT coefficients. The decoded size is the JPEG size divided by
 `scale`, rounded up.
 
+`fancyUpsampling` defaults to `true`, which upsamples subsampled chroma with
+libjpeg's triangle filter; pass `false` to replicate samples in boxes. At
+`scale = 8`, box upsampling is always used. The low-level `JpegData` class
+exposes the same switch as the mutable `fancyUpsampling` property. Color-mode
+detection uses `getJpegColorMode()` (see [[JPEG Internals|JPEG-Internals]]).
+
 ```typescript
 import { JpegDecoder } from 'image-in-browser';
 
 const image = new JpegDecoder().decode({ bytes });
 const thumb = new JpegDecoder(undefined, 8).decode({ bytes });
+const boxy = new JpegDecoder(undefined, 1, false).decode({ bytes });
 ```
 
 > [!NOTE]
@@ -233,11 +240,13 @@ const image = decoder.decode({ bytes, frameIndex: 0 });
 
 ### `PnmDecoder`
 
-Decodes PNM (Portable Anymap) images: PBM (P1), PGM (P2/P5), PPM (P3/P6).
+Decodes PNM (Portable Anymap) images: PBM (P1/P4), PGM (P2/P5), PPM (P3/P6).
 
 - **Format:** `ImageFormat.pnm`
-- **Supports:** ASCII P1/P2/P3 and binary P5/P6; binary PBM (P4) is not recognized (`isValidFile` returns `false`)
-- **Samples:** ASCII P2/P3 parse decimal samples; binary P5/P6 read one byte per sample when `maxval <= 255` and two big-endian bytes when `maxval > 255` (decoded as `Format.uint16`)
+- **Supports:** ASCII P1/P2/P3 and binary P4/P5/P6; P1/P4 bitmaps decode to a one-channel `Format.uint1` image with 1 = black and 0 = white, and P1 digits may be adjacent without whitespace
+- **Header:** tokens are separated by any PNM whitespace and `#` comments run to the end of the line; P4 rows are packed MSB-first and padded to whole bytes
+- **Samples:** ASCII P2/P3 parse decimal samples; binary P5/P6 read one byte per sample when `maxval <= 255` and two big-endian bytes when `maxval > 255`. Samples are clamped to `0..maxval` and scaled to the selected output format's full range; `maxval` must be 1..65535
+- **Binary data:** starts after a single whitespace byte (which need not be a newline); its required length is checked up front and truncated data throws `LibError`
 - **Pixel format:** chosen from `maxval` (`uint1` through `uint16`)
 - **Constructor:** `new PnmDecoder(maxPixels?)`
 
@@ -307,10 +316,11 @@ if (info !== undefined) {
 Decodes TIFF images.
 
 - **Format:** `ImageFormat.tiff`
-- **Supports:** Multi-page; compression `none`, CCITT RLE/Fax3/Fax4, LZW (including pre-libtiff-5 LSB-first streams), old-style JPEG/JPEG, Deflate/ZIP and PackBits
+- **Supports:** Multi-page; compression `none`, CCITT RLE/Fax3/Fax4, LZW (including pre-libtiff-5 LSB-first streams), old-style JPEG/JPEG (including `JPEGTables` and planar JPEG), Deflate/ZIP and PackBits
 - **YCbCr:** 8-bit, 3-sample YCbCr with 1/2/4 horizontal and vertical subsampling and `none`/LZW/PackBits/Deflate/ZIP compression is upsampled and converted to RGB using the `ReferenceBlackWhite` and `YCbCrCoefficients` tags (Rec. 601 defaults). JPEG-compressed YCbCr uses the JPEG decoder.
-- **Other fixes:** Partial PackBits strips decode only the stored rows; old-style JPEG strips split across scans are joined into one JPEG stream with restart markers where needed; CCITT Group 3 alternating 1D/2D lines decode correctly
-- **Limitations:** YCbCr combinations outside the 8-bit, 3-sample supported set are read as raw/generic samples without conversion; `ExtraSamples` alpha association is not applied
+- **JPEG:** New-style JPEG strips/tiles reuse tables from `JPEGTables` (`0x015b`) when present, are clipped to the image, and use triangle-filter chroma upsampling; old-style JPEG strips split across scans are joined into one JPEG stream with restart markers where needed and use box upsampling. Planar JPEG (`PlanarConfiguration = 2`) stores each component as independent single-component strips/tiles for RGB, 8-bit grayscale and CMYK (converted to RGB) layouts.
+- **Other fixes:** Partial PackBits strips decode only the stored rows; CCITT Group 3 alternating 1D/2D lines decode correctly; `BYTE` and `UNDEFINED` tag values are read in full
+- **Limitations:** YCbCr combinations outside the 8-bit, 3-sample supported set are read as raw/generic samples without conversion; `ExtraSamples` alpha association is not applied; planar configurations are only demultiplexed for `Compression = jpeg`
 - **Constructor:** `new TiffDecoder(maxPixels?)`
 - **Properties:** `info: TiffInfo | undefined`, `exifData: ExifData | undefined`
 - → See [[TIFF Internals|TIFF-Internals]] for detailed TIFF information
@@ -523,7 +533,7 @@ Encodes to TIFF format.
 
 - **Output:** Uncompressed strips (one strip per page), photometric grayscale, palette or RGB. HDR frames are converted to 8-bit.
 - **Pages:** Every frame in `image.frames` is written as a page in its own IFD by default. Pass `singleFrame: true` to write only the first frame.
-- **Multi-page tags:** When more than one page is written, each IFD gets `SubfileType = 2` and `PageNumber = [index, totalPages]`. For 2- and 4-channel non-palette frames `ExtraSamples = 2` is written (unassociated alpha). Palette frames write a 16-bit `ColorMap`.
+- **Multi-page tags:** When more than one page is written, each IFD gets `SubfileType = 2` and `PageNumber = [index, totalPages]`. For 2- and 4-channel non-palette frames `ExtraSamples = 2` is written (unassociated alpha). Palette frames write a 16-bit `ColorMap`. Frames with 4 bytes or fewer of raw pixel data are padded to 5 bytes so `StripOffsets` is written out-of-line as an offset.
 - **Copied EXIF:** The source `image.exifData.imageIfd` is cloned per page unless `skipExif: true`; stale layout/codec tags from the source EXIF (tile tags, `SubfileType`, `PageNumber`, `ExtraSamples`, `ColorMap`, `Predictor`, `FillOrder`, `T4Options`/`T6Options`, YCbCr tags, JPEG tags, SubIFDs and `JPEGTables`) are then stripped so strict readers do not see contradictory metadata.
 - `supportsAnimation` remains `false` (the frames are pages, not an animation timeline).
 

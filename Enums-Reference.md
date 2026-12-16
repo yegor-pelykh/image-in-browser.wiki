@@ -732,6 +732,36 @@ enum JpegMarker {
 }
 ```
 
+### `JpegColorMode`
+
+Color mode of the components in a JPEG frame. Detected by
+`getJpegColorMode(componentsOrder, adobe)`; see
+[[JPEG Internals|JPEG-Internals]] for the detection rules and conversions.
+
+```typescript
+enum JpegColorMode {
+  grayscale = 0,
+  grayscaleAlpha = 1,
+  rgb = 2,
+  yCbCr = 3,
+  rgba = 4,
+  cmyk = 5,
+  adobeCmyk = 6,
+  adobeYcck = 7,
+}
+```
+
+| Value | Description |
+|-------|-------------|
+| `grayscale` | Single grayscale component (decoded to 3-channel RGB) |
+| `grayscaleAlpha` | Grayscale and alpha components (decoded to 4-channel RGBA) |
+| `rgb` | RGB components stored directly |
+| `yCbCr` | YCbCr components converted to RGB |
+| `rgba` | RGBA components stored directly (4-channel output) |
+| `cmyk` | CMYK components without an Adobe marker, converted to RGB |
+| `adobeCmyk` | Adobe CMYK components with transform code 0, converted to RGB |
+| `adobeYcck` | Adobe YCCK components with a non-zero transform code, converted to RGB |
+
 ---
 
 ## PNG
@@ -788,16 +818,19 @@ enum PngFilterType {
 ```typescript
 enum PnmFormat {
   invalid = 0,
-  pbm = 1,      // PBM bitmap (P1 ASCII; binary P4 is not supported)
+  pbm = 1,      // PBM bitmap (P1 ASCII)
   pgm2 = 2,     // PGM ASCII (P2)
   pgm5 = 3,     // PGM binary (P5)
   ppm3 = 4,     // PPM ASCII (P3)
   ppm6 = 5,     // PPM binary (P6)
+  pbm4 = 6,     // PBM bitmap (P4 binary)
 }
 ```
 
-`PnmDecoder` recognizes P1/P2/P3/P5/P6. Binary P5/P6 reads 16-bit big-endian
-samples when `maxval > 255`. P4 is not recognized.
+`PnmDecoder` recognizes P1/P2/P3/P4/P5/P6. PBM uses 1 = black and 0 = white;
+binary P4 rows are packed MSB-first. Binary P5/P6 reads 16-bit big-endian
+samples when `maxval > 255`. Samples are clamped to `0..maxval` and scaled to
+the selected output format's range.
 
 ---
 
@@ -967,8 +1000,10 @@ enum TiffCompression {
 
 The decoder implements `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`
 (including pre-libtiff-5 compatibility streams), `oldJpeg` (including strips
-split across scans), `jpeg`, `zip`/`deflate` and `packBits` (including partial
-final strips). The other values are listed for metadata but are not decoded.
+split across scans, decoded with box chroma upsampling), `jpeg` (including
+`JPEGTables` and planar JPEG with triangle-filter chroma upsampling),
+`zip`/`deflate` and `packBits` (including partial final strips). The other
+values are listed for metadata but are not decoded.
 See [[TIFF Internals|TIFF-Internals]] for details.
 
 The encoder always writes `Compression = none` in strips (one page per frame,

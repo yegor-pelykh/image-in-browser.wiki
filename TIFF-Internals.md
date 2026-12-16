@@ -1,6 +1,6 @@
 # TIFF Internals
 
-TIFF format internals: full entry parsing, compression enumeration, image sub-file metadata, fax decoding (1D, 2D, T6), LZW decompression, bit reading, and photometric interpretation.
+TIFF format internals: full entry parsing, compression enumeration, image sub-file metadata, JPEGTables and planar JPEG decoding, fax decoding (1D, 2D, T6), LZW decompression, bit reading, and photometric interpretation.
 
 ---
 
@@ -26,7 +26,10 @@ with `maxPixels` set to the tile size, so a small tile cannot declare a huge
 image. Header parsing reads at most 1024 IFDs and visits each IFD offset once,
 so malformed IFD chains cannot loop forever. See
 [[Decoding Limits & Errors|Decoding-Limits]] for the shared limit and budgets.
-The `exifData` property is described in [[EXIF Metadata|EXIF]].
+The `exifData` property is described in [[EXIF Metadata|EXIF]]. New-style JPEG
+compression (`Compression = jpeg`) uses triangle-filter chroma upsampling,
+while old-style JPEG (`Compression = oldJpeg`) keeps box upsampling for
+compatibility.
 
 ---
 
@@ -82,6 +85,7 @@ constructor(p: InputBuffer<Uint8Array>)
 | `bitsPerSample` | `number` | Bits per channel |
 | `samplesPerPixel` | `number` | Number of component samples per pixel |
 | `channelsPerPixel` | `number` | Number of output channels |
+| `planarConfiguration` | `number` | Planar layout tag: `1` = contiguous (default), `2` = separate component planes |
 | `sampleFormat` | `TiffFormat` | Sample data format (uint, int, float) |
 | `imageType` | `TiffImageType` | Categorized image type |
 | `isWhiteZero` | `boolean` | True if white is encoded as 0 |
@@ -131,6 +135,25 @@ constructor(p: InputBuffer<Uint8Array>)
   layout (LSB-first packing and its code-width change points) from the first
   bytes of the strip and switches to it automatically. Each strip decode is
   limited to the strip's byte count.
+- **JPEG (new-style):** JPEG strips and tiles share quantization and Huffman
+  tables stored in the `JPEGTables` tag (`0x015b`), a standalone JPEG
+  `SOI..EOI` stream of table segments (DQT/DHT/DRI, etc.). Each strip/tile may
+  be a complete JPEG stream or omit those tables; `jpegStream()` inserts the
+  parsed table segments between the strip's SOI and its remaining markers and
+  adds a missing SOI/EOI if needed. `JPEGTables` is read as a full UNDEFINED
+  tag value, and a malformed table stream leaves the strip/tile data unchanged.
+  Tiles/strips are decoded with `maxPixels` set to `tileWidth * tileHeight` and
+  copied with clipping to the tile and image bounds, mapping the decoded
+  channels to 1-, 2-, 3- or 4-channel output and inverting `whiteIsZero`
+  photometric data.
+- **Planar JPEG:** with `PlanarConfiguration = 2` and
+  `Compression = jpeg`, each component plane is stored as independent
+  single-component JPEG strips or tiles, ordered plane by plane (all tiles of
+  plane 0, then plane 1, ...). RGB, 8-bit `blackIsZero`/`whiteIsZero` and
+  4-component CMYK (converted to RGB) planes are supported; other planar JPEG
+  color modes throw `LibError`. Missing tile offsets/counts or an invalid plane
+  index also throw `LibError`. Planar configurations with other compression
+  types are not demultiplexed.
 - **Old-style JPEG:** when the JPEG header is stored at
   `JPEGInterchangeFormat` and one scan is split across strips (the first strip
   starts with an SOS marker), `oldJpegStream()` joins the header and strips
@@ -138,7 +161,8 @@ constructor(p: InputBuffer<Uint8Array>)
   marker, a restart interval is computed from the sampling factors and
   `RowsPerStrip`, DRI is inserted, and RSTn markers are placed between strips
   as libtiff does. Tiled or otherwise laid-out files fall back to the normal
-  tile decoder.
+  tile decoder. Old-style JPEG is decoded with box chroma upsampling
+  (`fancyUpsampling = false`) for compatibility.
 - **Fax:** CCITT Group 3 (1D/2D, including T4 alternating 1D/2D lines) and
   Group 4 decoding; changing-element arrays are sized `width + 2` so line-end
   elements at `width` and beyond do not overwrite adjacent rows.
@@ -185,6 +209,11 @@ constructor(opt: TiffEntryInitOptions)
 |--------|-----------|-------------|
 | `read` | `read(): IfdValue \| undefined` | Parses and caches the entry value |
 | `toString` | `toString(): string` | String representation with tag name |
+
+`read()` validates that the tag's declared `count * typeSize` fits in the
+remaining input and throws `LibError` otherwise. `BYTE` and `UNDEFINED` values
+are returned as an `IfdByteValue` containing all `count` bytes from the start of
+the tag data (including full `JPEGTables` payloads).
 
 ---
 
@@ -387,8 +416,10 @@ uncompressed strip per page.
   (grayscale `blackIsZero`, palette, or RGB), `RowsPerStrip = height`,
   `PlanarConfiguration = 1`, `StripByteCounts = frame.byteLength`, and
   `StripOffsets` pointing to the frame's raw pixel bytes in the TIFF data
-  area. HDR frames (`isHdrFormat`) are converted to `Format.uint8` before
-  writing.
+  area. If the frame's raw pixel bytes are 4 bytes or fewer, the stored strip
+  payload is padded to 5 bytes so `StripOffsets` is written out-of-line as a
+  real offset (while `StripByteCounts` still records `frame.byteLength`). HDR
+  frames (`isHdrFormat`) are converted to `Format.uint8` before writing.
 - **Alpha and palette:** 2- or 4-channel non-palette frames write
   `ExtraSamples = 2` (unassociated alpha). Palette frames write a 16-bit
   RGB `ColorMap` built from palette entries shifted left by 8.
