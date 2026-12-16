@@ -153,10 +153,12 @@ import { decodeGif, encodeGif, Filter } from 'image-in-browser';
 
 function processGif(gifBytes) {
   const image = decodeGif({ data: gifBytes });
-  for (const frame of image.frames) {
-    Filter.grayscale({ image: frame });
-  }
-  return encodeGif({ image, repeat: 0, numColors: 128 });
+  if (!image) throw new Error('Decode failed');
+
+  // GIF frames are palette-indexed; grayscale returns a new non-indexed
+  // animation, leaving the original image unchanged.
+  const gray = Filter.grayscale({ image });
+  return encodeGif({ image: gray, repeat: 0, numColors: 128 });
 }
 ```
 
@@ -200,6 +202,7 @@ import { decodeJpg, Filter, encodePng } from 'image-in-browser';
 
 function edgeDetect(jpgBytes) {
   const image = decodeJpg({ data: jpgBytes });
+  if (!image) throw new Error('Decode failed');
   Filter.sobel({ image, amount: 1.5 });
   return encodePng({ image });
 }
@@ -233,7 +236,8 @@ function censorRegion(image, x, y, w, h, blockSize) {
 import { Filter, ColorRgba8 } from 'image-in-browser';
 
 function addShadow(image) {
-  Filter.dropShadow({
+  // dropShadow returns a new image; the input is not modified
+  return Filter.dropShadow({
     image,
     hShadow: 5,
     vShadow: 5,
@@ -303,10 +307,17 @@ See [[EXIF Metadata|EXIF]] for the full tag API and injection utilities.
 ## 16. Trim Transparent Edges
 
 ```typescript
-import { Transform, TrimSide } from 'image-in-browser';
+import { Transform, TrimSide, TrimMode } from 'image-in-browser';
 
 function autoCrop(image) {
-  Transform.trim({ image, sides: TrimSide.all, fuzzy: 0.05, padding: 2 });
+  // trim returns a new image; mode defaults to topLeftColor
+  return Transform.trim({
+    image,
+    mode: TrimMode.transparent,
+    sides: TrimSide.all,
+    fuzzy: 0.05,
+    padding: 2,
+  });
 }
 ```
 
@@ -366,6 +377,7 @@ import {
 
 async function fullPipeline(inputBytes) {
   let image = decodeJpg({ data: inputBytes });
+  if (!image) throw new Error('Decode failed');
   Filter.adjustColor({ image, brightness: 1.1, saturation: 1.3 });
   Filter.gaussianBlur({ image, radius: 0.5, linearBlend: true });
   image = Transform.copyResize({
@@ -410,6 +422,31 @@ try {
 
 See [[Decoding Limits & Errors|Decoding-Limits]] for per-decoder limits and the
 error contract.
+
+---
+
+## 23. Multi-Page TIFF
+
+`encodeTiff` writes every frame of a multi-frame `MemoryImage` as a page in its
+own IFD; pass `singleFrame: true` to write only the first page.
+
+```typescript
+import { encodeTiff, decodeTiff } from 'image-in-browser';
+
+const document = page1.clone();
+document.addFrame(page2);
+document.addFrame(page3);
+
+// Every frame becomes a page (SubfileType = 2, PageNumber set)
+const tiffBytes = encodeTiff({ image: document });
+const decoded = decodeTiff({ data: tiffBytes });
+console.log(decoded?.numFrames); // 3
+
+// Only the first page
+const firstPageBytes = encodeTiff({ image: document, singleFrame: true });
+```
+
+See [[TIFF Internals|TIFF-Internals]] for the page layout and EXIF tag handling.
 
 ## Related Pages
 

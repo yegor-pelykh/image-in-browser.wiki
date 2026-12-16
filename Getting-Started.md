@@ -11,7 +11,7 @@ No native compilation, no WASM, no post-install scripts.
 ```json
 {
   "dependencies": {
-    "image-in-browser": "^3.8.0"
+    "image-in-browser": "^3.9.1"
   }
 }
 ```
@@ -86,6 +86,7 @@ if (encoded) {
 import { decodeJpg, decodePng, encodeJpg, encodePng } from 'image-in-browser';
 
 const img = decodeJpg({ data: jpgBytes });
+if (!img) throw new Error('Decode failed');
 const png = encodePng({ image: img, level: 9 }); // max compression
 ```
 
@@ -104,9 +105,10 @@ const limited = decodeJpg({ data: jpgBytes, maxPixels: 40_000_000 });
 
 Every decoder has a pixel budget. Images that declare more than `defaultMaxPixels`
 (2^28, i.e. 16384 x 16384) pixels throw a `LibError` before pixel data is
-allocated. Change the global default with `setDefaultMaxPixels`, or pass
-`maxPixels` to a decoder constructor (or to `decodeJpg`) to override it for one
-decode. A value `<= 0` disables the limit.
+allocated. Change the global default with `setDefaultMaxPixels`, or override the
+limit per decoder. Most decoders accept `maxPixels` in the constructor
+(`BmpDecoder` as its second argument); `GifDecoder` and `WebPDecoder` expose a
+mutable `maxPixels` property instead. A value `<= 0` disables the limit.
 
 ```typescript
 import { setDefaultMaxPixels, PngDecoder } from 'image-in-browser';
@@ -116,9 +118,11 @@ const decoder = new PngDecoder(1 << 24); // this decoder only
 ```
 
 > [!WARNING]
-> Decoders throw `LibError` for invalid or oversized data. Corrupt or truncated
-> PNG pixel data is an exception: `PngDecoder.decode` returns `undefined` for it.
-> See [[Decoding Limits & Errors|Decoding-Limits]] for the full contract.
+> Oversized or structurally malformed data throws `LibError`, but invalid or
+> unrecognized headers may return `undefined` depending on the decoder.
+> Corrupt/truncated PNG pixel data and inflation failures also return `undefined`
+> from `PngDecoder.decode`. See [[Decoding Limits & Errors|Decoding-Limits]] for
+> the full contract.
 
 ## WebP Encoding
 
@@ -163,7 +167,7 @@ console.log(`Pixel at (10,10): R=${pixel.r} G=${pixel.g} B=${pixel.b} A=${pixel.
 
 ## Applying Filters
 
-Most filters operate in-place on a `MemoryImage` and return the same image for chaining. The dither/quantize filters and `bumpToNormal`/`hdrToLdr` are exceptions: they return a new image.
+Most filters operate in-place on a `MemoryImage` and return the same image for chaining on non-palette inputs. The dither/quantize filters, `dropShadow`, `bumpToNormal`/`hdrToLdr`, histogram filters for palette/float/low-channel inputs, and filters applied to palette-indexed images may return a new image.
 
 ```typescript
 import { Filter } from 'image-in-browser';
@@ -181,9 +185,9 @@ const indexed = Filter.quantize({ image, numberOfColors: 64 });
 
 | Filter | Key Parameter | Type | Description |
 |--------|---------------|------|-------------|
-| `grayscale` | `image` | `MemoryImage` | Image to convert (no other options) |
+| `grayscale` | `image` | `MemoryImage` | Converts to grayscale using luminance weights (`amount`, `maskChannel`, `mask` optional) |
 | `gaussianBlur` | `radius` | `number` | Blur radius in pixels — larger = more blur |
-| `invert` | `image` | `MemoryImage` | Inverts all color channels |
+| `invert` | `image` | `MemoryImage` | Inverts all color channels (`maskChannel`, `mask` optional) |
 | `sepia` | `amount` | `number` | Effect strength 0.0-1.0 (default: 1.0) |
 | `adjustColor` | `brightness`, `contrast`, `saturation` | `number` | Adjustments around 1.0 (1.0 = no change) |
 | `noise` | `sigma`, `type` | `number`, `NoiseType` | Noise strength and distribution |
@@ -216,7 +220,7 @@ const cropped = Transform.copyCrop({ image, rect: new Rectangle(50, 50, 250, 200
 | Crop | `Transform.copyCrop()` | `rect`, `radius?` | Returns new image |
 | Rotate | `Transform.copyRotate()` | `angle` (degrees), `interpolation` | Returns new image |
 | Circle crop | `Transform.copyCropCircle()` | `radius?`, `center?` | Returns new image |
-| Trim | `Transform.trim()` | `mode?`, `sides?`, `fuzzy?`, `padding?` | Trims transparent/solid edges in-place |
+| Trim | `Transform.trim()` | `mode?`, `sides?`, `fuzzy?`, `padding?` | Returns a new trimmed image; default mode is `topLeftColor` |
 | Expand canvas | `Transform.copyExpandCanvas()` | `newWidth?`, `newHeight?`, `padding?`, `position?` | Returns new image |
 | EXIF orientation | `Transform.bakeOrientation()` | (none) | Returns a new, physically oriented image |
 
@@ -245,14 +249,14 @@ Draw.drawCircle({ image, center: new Point(100, 100), radius: 50, color });
 | Circle outline | `drawCircle()` | `center: Point`, `radius` | `antialias` |
 | Rectangle outline | `drawRect()` | `rect: Rectangle` | `thickness`, `radius` (rounded corners) |
 | Polygon outline | `drawPolygon()` | `vertices: Point[]` | `antialias` |
-| Fill | `fill()` | (entire image) | None |
+| Fill | `fill()` | (entire image) | `mask`, `maskChannel` |
 | Fill circle | `fillCircle()` | `center`, `radius` | `antialias` |
 | Fill rectangle | `fillRect()` | `rect` | `radius`, `alphaBlend` |
-| Fill polygon | `fillPolygon()` | `vertices` | None |
+| Fill polygon | `fillPolygon()` | `vertices` | `blend`, `linearBlend`, `mask`, `maskChannel` |
 | Flood fill | `fillFlood()` | `start: Point` | `threshold`, `compareAlpha` |
 | Composite | `compositeImage()` | `dst: MemoryImage`, `src: MemoryImage` | `dstX`, `dstY`, `blend`, `linearBlend` |
 
-Most drawing methods accept optional `blend` ([[Enums Reference|Enums-Reference]]), `mask`, and `maskChannel` parameters for advanced compositing. Pass `linearBlend: true` to blend partly transparent pixels as linear light, which keeps soft edges from looking dark. The flat `fill`/`fillRect` operations do not blend. See [[Drawing|Drawing]] for the full API.
+Most drawing methods accept optional `blend` ([[Enums Reference|Enums-Reference]]), `mask`, and `maskChannel` parameters for advanced compositing. Pass `linearBlend: true` to blend partly transparent pixels as linear light, which keeps soft edges from looking dark. The flat `fill`, `fillRect` and `fillFlood` operations have no `blend` or `linearBlend` option (`fill` accepts a mask, and `fillRect` has `alphaBlend` for radius 0). See [[Drawing|Drawing]] for the full API.
 
 ## Next Steps
 

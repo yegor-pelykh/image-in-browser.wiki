@@ -233,10 +233,12 @@ const image = decoder.decode({ bytes, frameIndex: 0 });
 
 ### `PnmDecoder`
 
-Decodes PNM (Portable Anymap) images: PBM (P1/P4), PGM (P2/P5), PPM (P3/P6).
+Decodes PNM (Portable Anymap) images: PBM (P1), PGM (P2/P5), PPM (P3/P6).
 
 - **Format:** `ImageFormat.pnm`
-- **Supports:** ASCII and binary PNM variants; 16-bit samples only in ASCII P2/P3 (binary P5/P6 read 8-bit samples)
+- **Supports:** ASCII P1/P2/P3 and binary P5/P6; binary PBM (P4) is not recognized (`isValidFile` returns `false`)
+- **Samples:** ASCII P2/P3 parse decimal samples; binary P5/P6 read one byte per sample when `maxval <= 255` and two big-endian bytes when `maxval > 255` (decoded as `Format.uint16`)
+- **Pixel format:** chosen from `maxval` (`uint1` through `uint16`)
 - **Constructor:** `new PnmDecoder(maxPixels?)`
 
 ### `PsdDecoder`
@@ -246,7 +248,7 @@ Decodes Adobe Photoshop PSD files.
 - **Format:** `ImageFormat.psd`
 - **Parses:** Layers, channels, masks, blend modes and layer effects
 - **Output:** The stored merged composite; layer blending, masks and effects are not applied
-- **Color modes:** `rgb`, `grayscale` and `cmyk`; `bitmap`, `indexed` and `duoTone` are rejected. Standard Lab (mode 9) is rejected; the library's `lab` enum value (7) is also the PSD multichannel code, so mode 7 is misread as Lab
+- **Color modes:** `rgb`, `grayscale`, `cmyk` and `lab` are rendered; `bitmap`, `indexed` and `duoTone` are rejected. The exported `PsdColorMode` numbering does not match the PSD spec: standard Lab (mode 9) is rejected, and the spec's multichannel mode 7 is interpreted as the library's `lab` value (7)
 - **Bit depths:** 8 and 16 bpp input; output is 8-bit/channel, so 16-bit samples are truncated. 16-bit RLE is not decoded correctly
 - **Alpha:** RGB/RGBA only; grayscale+alpha and CMYK+alpha merged images fail
 - **Constructor:** `new PsdDecoder(maxPixels?)` — the limit applies to the image and to each layer
@@ -305,8 +307,10 @@ if (info !== undefined) {
 Decodes TIFF images.
 
 - **Format:** `ImageFormat.tiff`
-- **Supports:** Multi-page; compression `none`, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP and PackBits
-- **Limitations:** Non-JPEG YCbCr is not converted or upsampled; `ExtraSamples` alpha association is not applied
+- **Supports:** Multi-page; compression `none`, CCITT RLE/Fax3/Fax4, LZW (including pre-libtiff-5 LSB-first streams), old-style JPEG/JPEG, Deflate/ZIP and PackBits
+- **YCbCr:** 8-bit, 3-sample YCbCr with 1/2/4 horizontal and vertical subsampling and `none`/LZW/PackBits/Deflate/ZIP compression is upsampled and converted to RGB using the `ReferenceBlackWhite` and `YCbCrCoefficients` tags (Rec. 601 defaults). JPEG-compressed YCbCr uses the JPEG decoder.
+- **Other fixes:** Partial PackBits strips decode only the stored rows; old-style JPEG strips split across scans are joined into one JPEG stream with restart markers where needed; CCITT Group 3 alternating 1D/2D lines decode correctly
+- **Limitations:** YCbCr combinations outside the 8-bit, 3-sample supported set are read as raw/generic samples without conversion; `ExtraSamples` alpha association is not applied
 - **Constructor:** `new TiffDecoder(maxPixels?)`
 - **Properties:** `info: TiffInfo | undefined`, `exifData: ExifData | undefined`
 - → See [[TIFF Internals|TIFF-Internals]] for detailed TIFF information
@@ -322,7 +326,7 @@ Decodes WebP images (both lossy VP8 and lossless VP8L).
 
 ### `DibDecoder`
 
-Decodes DIB (Device Independent Bitmap) data (used internally by BMP and ICO decoders).
+Decodes DIB (Device Independent Bitmap) data; used internally by the ICO decoder for BMP-format icon payloads.
 
 ---
 
@@ -332,8 +336,10 @@ Decodes DIB (Device Independent Bitmap) data (used internally by BMP and ICO dec
 
 Encodes to BMP format.
 
-- **Output:** Uncompressed indexed (1/4/8 bpp), 24-bit RGB, or 32-bit RGBA BMP; 24/32-bit output uses bitfields
-- **Alpha:** only 32-bit output keeps alpha
+- **Output:** Uncompressed indexed (1/2/4/8 bpp), 16-bit bitfields (4 bits per channel), 24-bit RGB (`BI_RGB`), or 32-bit RGBA (bitfields)
+- **Bitfields:** 16-bit output writes masks with 4 bits per channel (red `0x0f00`, green `0x00f0`, blue `0x000f`, alpha `0xf000`); 32-bit output writes red `0x00ff0000`, green `0x0000ff00`, blue `0x000000ff`, alpha `0xff000000`. 24-bit output uses `BmpCompressionMode.none` (`BI_RGB`), not bitfields.
+- **Padding:** each row is padded to a 4-byte boundary with zero bytes
+- **Alpha:** 32-bit output preserves alpha; 24-bit output is opaque. 8-bit grayscale images are written as 8-bit indexed BMPs with a grayscale palette.
 
 ```typescript
 import { BmpEncoder } from 'image-in-browser';
@@ -369,8 +375,8 @@ Encodes to GIF format, including animations.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `delay` | `number` | `80` | Frame delay in milliseconds |
-| `repeat` | `number` | `0` | Animation repeat count (0=infinite) |
+| `delay` | `number` | `80` | Frame delay in 1/100-second GIF units (animated frames use each frame's `frameDuration` converted from milliseconds instead) |
+| `repeat` | `number` | `0` | Loop count for non-animated/single-frame output; ignored for animated images, which use `image.loopCount` |
 | `numColors` | `number` | `256` | Number of colors in the generated palette |
 | `samplingFactor` | `number` | `10` | Quantization sampling |
 | `dither` | `DitherKernel` | `floydSteinberg` | Dither algorithm |
@@ -382,8 +388,10 @@ Encodes to GIF format, including animations.
 ```typescript
 import { GifEncoder, DitherKernel } from 'image-in-browser';
 
+// For animated images, set the loop count on the image itself:
+image.loopCount = 3;
+
 const encoder = new GifEncoder({
-  repeat: 3,
   numColors: 128,
   dither: DitherKernel.floydSteinberg,
   samplingFactor: 10,
@@ -391,9 +399,18 @@ const encoder = new GifEncoder({
 const gifBytes = encoder.encode({ image });
 ```
 
+`repeat` is only used for non-animated or `singleFrame` encodes; for animations
+`encode()` overwrites it with `image.loopCount`.
+
 > [!NOTE]
 > `ditherScanOrder` is declared in `GifEncoderInitOptions`, but the constructor
 > currently does not apply it. Use `ditherSerpentine` for serpentine scanning.
+> `ditherStrength` scales the threshold of the Bayer dither kernels and is
+> ignored by the error-diffusion kernels.
+
+Frames without a palette are converted to 8-bit (`Format.uint8`,
+`skipAnimation: true`) before palette generation when their format is not
+already `uint8`, so 16-bit, float and other HDR frames quantize correctly.
 
 ### `IcoEncoder`
 
@@ -417,7 +434,7 @@ Encodes to JPEG format.
 #### Constructor
 
 ```typescript
-constructor(quality?: number);  // 0-100, default: 100
+constructor(quality?: number);  // 1-100 (clamped), default: 100
 ```
 
 #### `JpegEncoderEncodeOptions`
@@ -429,8 +446,15 @@ interface JpegEncoderEncodeOptions extends EncoderEncodeOptions {
 ```
 
 The image's ICC profile is written as APP2 segments (see
-[[ICC Profiles|ICC-Profiles]]). A profile too large for JPEG's 16-bit segment
-lengths throws `LibError`.
+[[ICC Profiles|ICC-Profiles]]). A profile that requires more than 255 APP2
+segments (each carrying at most 65519 profile bytes) throws `LibError`.
+
+Grayscale (1 channel), grayscale+alpha (2 channels), RGB, RGBA and palette
+images are all accepted. The encoder always writes 3-component YCbCr JPEG
+(4:4:4 or 4:2:0); grayscale is replicated to R=G=B, palette entries are read in
+their palette format (including 16-bit and float palettes) and converted to
+8-bit, and alpha is composited over `image.backgroundColor` (default white).
+The source image and its palette are not modified.
 
 ```typescript
 import { JpegEncoder, JpegChroma } from 'image-in-browser';
@@ -448,7 +472,7 @@ Encodes to PNG format, including animated PNG (APNG).
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `filter` | `PngFilterType` | `paeth` | PNG filter type |
-| `level` | `CompressionLevel` | `6` | Deflate compression level |
+| `level` | `CompressionLevel` | `6` | Deflate compression level (0-9; `-1` is not supported by the deflate implementation) |
 | `pixelDimensions` | `PngPhysicalPixelDimensions` | -- | Physical pixel dimensions |
 | `cicpData` | `PngCicpData` | -- | CICP color data |
 
@@ -466,6 +490,7 @@ const pngBytes = encoder.encode({ image });
 
 Encodes to PVR texture format.
 
+- **Constructor:** `constructor(format?: PvrFormat)` (default: `PvrFormat.auto`)
 - **Output:** A PVR3 container with PVRTC 4bpp data
 - **Input:** The image must be square and a power of two
 
@@ -496,12 +521,16 @@ const tgaBytes = new TgaEncoder().encode({ image });
 
 Encodes to TIFF format.
 
-- **Output:** A single uncompressed page, photometric grayscale, palette or RGB
-- Multi-page TIFF is decode-only (`supportsAnimation` is `false`)
+- **Output:** Uncompressed strips (one strip per page), photometric grayscale, palette or RGB. HDR frames are converted to 8-bit.
+- **Pages:** Every frame in `image.frames` is written as a page in its own IFD by default. Pass `singleFrame: true` to write only the first frame.
+- **Multi-page tags:** When more than one page is written, each IFD gets `SubfileType = 2` and `PageNumber = [index, totalPages]`. For 2- and 4-channel non-palette frames `ExtraSamples = 2` is written (unassociated alpha). Palette frames write a 16-bit `ColorMap`.
+- **Copied EXIF:** The source `image.exifData.imageIfd` is cloned per page unless `skipExif: true`; stale layout/codec tags from the source EXIF (tile tags, `SubfileType`, `PageNumber`, `ExtraSamples`, `ColorMap`, `Predictor`, `FillOrder`, `T4Options`/`T6Options`, YCbCr tags, JPEG tags, SubIFDs and `JPEGTables`) are then stripped so strict readers do not see contradictory metadata.
+- `supportsAnimation` remains `false` (the frames are pages, not an animation timeline).
 
 ```typescript
 import { TiffEncoder } from 'image-in-browser';
 const tiffBytes = new TiffEncoder().encode({ image });
+const firstPage = new TiffEncoder().encode({ image, singleFrame: true });
 ```
 
 ### `WebPEncoder`

@@ -91,7 +91,7 @@ class WebPInfo implements DecodeInfo {
 | `backgroundColor` | `Color \| undefined` | get/set | Background color from ANIM chunk |
 | `hasAlpha` | `boolean` | get/set | Whether image has transparency |
 | `format` | `WebPFormat` | get/set | Lossy, lossless, or animated |
-| `hasAnimation` | `boolean` | get/set | Whether animated (ANIM chunk present) |
+| `hasAnimation` | `boolean` | get/set | Whether the VP8X animation flag is set (`format` becomes `animated` when an ANIM chunk is present) |
 | `iccpData` | `Uint8Array \| undefined` | get/set | ICC profile data (see [[ICC Profiles|ICC-Profiles]]) |
 | `exifData` | `string` | get/set | EXIF metadata |
 | `xmpData` | `string` | get/set | XMP metadata |
@@ -106,8 +106,11 @@ class WebPInfo implements DecodeInfo {
 Internal format detection helper.
 
 ```typescript
-class WebPInfoInternal {
-  // Determines WebPFormat from RIFF chunk bytes
+class WebPInfoInternal extends WebPInfo {
+  frameCount: number;                  // get/set
+  frame: number;                       // get/set
+  alphaData: InputBuffer<Uint8Array> | undefined; // get/set
+  // Additional decoded bitstream metadata used internally by the decoder
 }
 ```
 
@@ -133,7 +136,8 @@ class WebPFrame {
 | `framePosition` | `number` | Position in the input buffer |
 | `frameSize` | `number` | Size of frame data in bytes |
 | `clearFrame` | `boolean` | Whether to clear to background before next frame |
-| `isValid` | `boolean` | Frame validity flag |
+| `blendFrame` | `boolean` | Whether the frame is alpha-blended over the canvas (false replaces pixels outright) |
+| `isValid` | `boolean` | Frame validity flag (effectively always `true`: the reserved-bit expression currently masks the wrong bit) |
 
 ---
 
@@ -221,7 +225,7 @@ Loop filter implementation for deblocking across macroblock boundaries.
 
 ```typescript
 class VP8QuantMatrix {
-  // Two quantization matrices (Y and UV)
+  // Three quantization matrices (y1Mat, y2Mat, uvMat) plus uvQuant and dither
 }
 ```
 
@@ -257,8 +261,8 @@ class VP8Proba {
 
 ```typescript
 class VP8MB {
-  // Macroblock: 16x16 pixels, mode (intra/inter), skip flag,
-  // segment ID, UV mode, transform size
+  // Per-block non-zero context flags: nz (4 bits luma + 4 bits chroma AC/DC)
+  // and nzDc (1 bit DC)
 }
 ```
 
@@ -404,7 +408,8 @@ class VP8LInternal {
 
 ```typescript
 class VP8LMultipliers {
-  // Multipliers for color cache hash computation
+  // Cross-color transform multipliers (greenToRed, greenToBlue, redToBlue)
+  // and color-transform helpers
 }
 ```
 
@@ -424,11 +429,14 @@ class VP8LEncoder {
 }
 ```
 
-`exact` keeps the color under fully transparent pixels; clearing it flattens
-those pixels and usually shrinks the file. `WebPEncoder` passes its `exact`
-option here.
+`exact` keeps the color under fully transparent pixels (default `false` for
+`VP8LEncoder`; `WebPEncoder` passes its own `exact` default `true`); clearing
+it flattens those pixels and usually shrinks the file.
 
 `maxDimension` (16383) is the largest image either WebP bitstream can carry.
+Huffman code lengths are built deterministically: equal-frequency symbols are
+ordered by their symbol index, so the same image always produces the same VP8L
+bitstream.
 
 ### Supporting classes
 
@@ -517,7 +525,8 @@ class HuffmanTreeGroup {
 
 ```typescript
 class WebPBitWriter {
-  // Bit writer for VP8L encoding
+  // Standalone LSB-first bit writer (same bit order as VP8L);
+  // the VP8L encoder itself uses VP8LBitWriter
 }
 ```
 
@@ -525,7 +534,8 @@ class WebPBitWriter {
 
 ```typescript
 class WebPClSymbol {
-  // Symbol for WebP color-cache encoding
+  // Code-length symbol (symbol, extraBits, extraValue) used for
+  // VP8L Huffman code-length encoding
 }
 ```
 
@@ -533,7 +543,7 @@ class WebPClSymbol {
 
 ```typescript
 class WebPFilters {
-  // Predictor selection filters for lossless encoding
+  // Horizontal, vertical and gradient filters/unfilters for the WebP alpha plane
 }
 ```
 
@@ -569,6 +579,8 @@ class WebPChunk {
   constructor(tag: string, data: Uint8Array);
   readonly tag: string;
   readonly data: Uint8Array;
+  readonly diskSize: number;       // 8 + data length + even-byte padding
+  writeTo(out: OutputBuffer): void;
 }
 
 function webPTag(s: string): Uint8Array;

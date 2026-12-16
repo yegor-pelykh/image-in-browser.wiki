@@ -14,7 +14,7 @@ Each function is documented below with full parameter tables and code examples.
 
 ### `findDecoderForData(data: TypedArray): Decoder | undefined`
 
-Scans all 11 decoders to find one that can decode `data`. Each decoder checks its file signature against the binary header.
+Tests the decoders in order and returns the first one that can decode `data`. Each decoder checks its file signature against the binary header; matching stops at the first success.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -25,7 +25,7 @@ Scans all 11 decoders to find one that can decode `data`. Each decoder checks it
 | `Decoder \| undefined` | The matching decoder, or `undefined` if no format matches |
 
 > [!WARNING]
-> This is slower than using a specific decoder because it tests against every format. Use `findDecoderForMimeType` or `findDecoderForFormat` when you know the format. Checking order: JPEG → PNG → GIF → WebP → TIFF → PSD → BMP → PNM → TGA → ICO → PVR.
+> This is slower than using a specific decoder because it constructs and tests decoders in sequence until the first match. Use `findDecoderForMimeType` or `findDecoderForFormat` when you know the format. Checking order: JPEG → PNG → GIF → WebP → TIFF → PSD → BMP → PNM → TGA → ICO → PVR.
 
 ```typescript
 import { findDecoderForData } from 'image-in-browser';
@@ -139,7 +139,7 @@ if (decoder) {
 
 ### `findFormatForData(data: TypedArray): ImageFormat`
 
-Identifies the format of raw bytes without creating a full decoder instance.
+Identifies the format by constructing decoders in sequence and returning the format of the first decoder whose `isValidFile` succeeds; returns `ImageFormat.invalid` if none matches. It stops at the first match.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -193,7 +193,7 @@ Returns the encoder for a MIME type.
 |---------|-------------|
 | `Encoder \| undefined` | Encoder for the format |
 
-Supported: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/tiff`, `image/bmp`, `image/x-icon`, `image/x-tga`, `image/x-pvr`.
+Supported: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/tiff`, `image/tiff-fx`, `image/bmp`, `image/x-bmp`, `image/x-icon`, `image/vnd.microsoft.icon`, `image/x-targa`, `image/x-tga`, `image/x-pvr`.
 
 ---
 
@@ -304,7 +304,7 @@ Encode by MIME type.
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
 | `mimeType` | `string` | **Yes** | -- | Target MIME type |
-| `skipExif` | `boolean` | No | `false` | Omit EXIF data |
+| `skipExif` | `boolean` | No | `false` | Omit EXIF data (ignored when the resolved encoder is `WebPEncoder`) |
 
 ```typescript
 import { encodeImageByMimeType } from 'image-in-browser';
@@ -322,7 +322,7 @@ Encode by filename extension.
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
 | `name` | `string` | **Yes** | -- | Target filename (extension used) |
-| `skipExif` | `boolean` | No | `false` | Omit EXIF data |
+| `skipExif` | `boolean` | No | `false` | Omit EXIF data (ignored when the resolved encoder is `WebPEncoder`) |
 
 ```typescript
 import { encodeNamedImage } from 'image-in-browser';
@@ -334,11 +334,14 @@ const bytes = encodeNamedImage({ image, name: 'output.jpg' });
 
 ## Format-Specific Functions
 
-Each format has dedicated `decode*` / `encode*` functions with format-specific options. All decode functions return `MemoryImage | undefined`. All encode functions return `Uint8Array`.
+Each format has dedicated `decode*` / `encode*` functions with format-specific options. All image decode functions return `MemoryImage | undefined` (`decodeJpgExif` returns `ExifData | undefined`). All encode functions return `Uint8Array`.
 
-Decoders throw `LibError` for invalid or oversized data, and return `undefined`
-when the file simply is not the expected format. Encoding an empty image throws
-`LibError`. Corrupt or truncated PNG pixel data returns `undefined`. See
+Decoders throw `LibError` for structurally malformed or oversized data, and most
+return `undefined` when the file simply is not the expected format (for example
+`JpegDecoder.startDecode`). However `JpegDecoder.decode` / `decodeJpg` throw
+`LibError` for non-JPEG data, and some decoders return `undefined` for invalid
+or unsupported headers. Encoding an empty image throws `LibError`. Corrupt or
+truncated PNG pixel data or failed inflation returns `undefined`. See
 [[Decoding Limits & Errors|Decoding-Limits]] for the full contract and limits.
 
 ### JPEG
@@ -350,7 +353,7 @@ Decodes a JPEG image.
 ```typescript
 interface DecodeJpgOptions extends DecodeOptions {
   maxPixels?: number;  // Pixel limit; defaults to defaultMaxPixels
-  scale?: 1 | 2 | 4 | 8; // Decode at a reduced scale (default: 1)
+  scale?: number;      // Must be 1, 2, 4 or 8 (default: 1); other values throw LibError in JpegDecoder
 }
 ```
 
@@ -383,7 +386,7 @@ Encodes to JPEG format.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
-| `quality` | `number` | No | `100` | Quality 0-100 |
+| `quality` | `number` | No | `100` | Quality 1-100 (values clamped) |
 | `chroma` | `JpegChroma` | No | `yuv444` | Chroma subsampling |
 | `skipExif` | `boolean` | No | `false` | Omit EXIF data |
 
@@ -392,6 +395,12 @@ import { encodeJpg, JpegChroma } from 'image-in-browser';
 
 const bytes = encodeJpg({ image, quality: 85, chroma: JpegChroma.yuv420 });
 ```
+
+`encodeJpg` accepts grayscale, grayscale+alpha, RGB, RGBA and palette images
+in any pixel format. It writes a 3-component YCbCr JPEG; grayscale is
+replicated across RGB, palette channels are converted from the palette's
+format, and alpha is composited over `image.backgroundColor` (white when the
+image has no background color).
 
 #### `decodeJpgExif(opt: DecodeOptions): ExifData | undefined`
 
@@ -420,10 +429,11 @@ Injects EXIF data into an existing JPEG, replacing any existing EXIF. Returns `u
 | `exifData` | `ExifData` | **Yes** | New EXIF data to embed |
 
 ```typescript
-import { injectJpgExif, ExifData, ExifEntry } from 'image-in-browser';
+import { injectJpgExif, ExifData } from 'image-in-browser';
 
 const exif = new ExifData();
-// ... populate exif ...
+exif.imageIfd.make = 'My Camera';
+exif.imageIfd.orientation = 1;
 const newJpg = injectJpgExif({ data: originalJpg, exifData: exif });
 ```
 
@@ -442,7 +452,7 @@ const newJpg = injectJpgExif({ data: originalJpg, exifData: exif });
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
 | `singleFrame` | `boolean` | No | `false` | Encode only first frame of animation |
-| `level` | `CompressionLevel` | No | `6` | Deflate compression level (-1 to 9) |
+| `level` | `CompressionLevel` | No | `6` | Deflate compression level (0-9; `-1` is not supported by the deflate implementation) |
 | `filter` | `PngFilterType` | No | `paeth` | PNG row filter type |
 | `cicpData` | `PngCicpData` | No | -- | CICP color metadata |
 
@@ -456,7 +466,7 @@ const bytes = encodePng({ image, level: 9, filter: PngFilterType.paeth });
 
 #### `decodeGif(opt: DecodeMultiframeOptions): MemoryImage | undefined`
 
-Decodes GIF images including animated GIFs. The first frame's image is returned; subsequent frames are accessible via `image.frames`.
+Decodes GIF images including animated GIFs. Pass `frameIndex` to decode one frame. With `frameIndex` omitted, every frame is decoded and attached to the main image through `image.frames` (each frame is canvas-sized).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -467,9 +477,9 @@ Decodes GIF images including animated GIFs. The first frame's image is returned;
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `image` | `MemoryImage` | **Yes** | -- | Image to encode (can have frames) |
+| `image` | `MemoryImage` | **Yes** | -- | Image to encode (can have frames; non-`uint8` frames without a palette are converted to 8-bit before quantization) |
 | `singleFrame` | `boolean` | No | `false` | Encode only first frame |
-| `repeat` | `number` | No | `0` | Animation loop count (0 = infinite) |
+| `repeat` | `number` | No | `0` | Loop count for non-animated/single-frame output; ignored for animated images, which use `image.loopCount` |
 | `numColors` | `number` | No | `256` | Number of colors in the generated palette |
 | `samplingFactor` | `number` | No | `10` | Quantization sampling rate |
 | `dither` | `DitherKernel` | No | `floydSteinberg` | Dithering algorithm |
@@ -478,9 +488,9 @@ Decodes GIF images including animated GIFs. The first frame's image is returned;
 ```typescript
 import { encodeGif, DitherKernel } from 'image-in-browser';
 
+animatedImage.loopCount = 3; // animated encodes use image.loopCount
 const gifBytes = encodeGif({
   image: animatedImage,
-  repeat: 3,
   numColors: 128,
   samplingFactor: 10,
   dither: DitherKernel.floydSteinberg,
@@ -559,12 +569,13 @@ const small = encodeWebP({ image, lossless: false, quality: 75 });
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `image` | `MemoryImage` | **Yes** | -- | Image to encode |
-| `singleFrame` | `boolean` | No | `false` | Accepted for symmetry but ignored: the TIFF encoder writes one uncompressed page |
+| `singleFrame` | `boolean` | No | `false` | When `true`, write only the first frame as one page; when `false`/omitted, every frame in `image.frames` is written as a page |
 | `skipExif` | `boolean` | No | `false` | Omit EXIF data |
 
 > [!NOTE]
-> The TIFF encoder writes a single uncompressed image. Multi-page TIFF is
-> supported on the decode side only.
+> The TIFF encoder writes one uncompressed strip per page. Multi-page images
+> produce one IFD per frame with `SubfileType = 2` and `PageNumber` tags; see
+> [[Decoders & Encoders|Decoders-and-Encoders]] and [[TIFF Internals|TIFF-Internals]].
 
 ### BMP
 
@@ -578,6 +589,7 @@ const small = encodeWebP({ image, lossless: false, quality: 75 });
 ```typescript
 import { decodeBmp, encodeBmp } from 'image-in-browser';
 const img = decodeBmp({ data: bmpBytes });
+if (!img) throw new Error('Decode failed');
 const bytes = encodeBmp({ image: img });
 ```
 
@@ -637,6 +649,10 @@ and RLE color-mapped, true-color and 8-bit grayscale images are supported, while
 ### PNM
 
 #### `decodePnm(opt: DecodeOptions): MemoryImage | undefined`
+
+Decodes PBM P1, PGM (P2/P5) and PPM (P3/P6). Binary P5/P6 files with
+`maxval > 255` read two big-endian bytes per sample into a 16-bit image;
+binary PBM (P4) is not recognized. See [[Decoders & Encoders|Decoders-and-Encoders]].
 
 *(No PNM encoder)*
 

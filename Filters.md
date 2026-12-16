@@ -2,13 +2,16 @@
 
 The `Filter` abstract class provides 40+ static image filter methods. Most
 filters modify the image in place and return the same `MemoryImage` for
-chaining. Paletted images are first expanded to full color, so for those the
-returned image is a new, non-indexed image and the input is left unchanged.
-Three groups return a **new** image instead:
+chaining. Most filters that do work on a paletted image first expand it to a
+new, non-indexed image and leave the input unchanged, but `reinhardToneMap`
+edits the input directly, and no-op early returns (for example `amount: 0` or
+`contrast: 100`) return the original image before palette expansion.
+These groups return a **new** image instead:
 
 | Filter | Result |
 |--------|--------|
 | `ditherImage`, `ditherImageBayer`, `quantize` | A new palette-indexed `MemoryImage` (1 channel + palette); the input is not modified |
+| `dropShadow` | A new image (RGBA) with the original composited over the generated shadow |
 | `bumpToNormal` | A new image holding the normal map |
 | `hdrToLdr` | A new 8-bit image holding the tone-mapped result |
 
@@ -16,17 +19,21 @@ Three groups return a **new** image instead:
 
 ## Common Option Pattern
 
-Most filter options extend a base pattern:
+Most filter option objects include these fields (there is no single shared
+exported base interface):
 
 ```typescript
-interface FilterOptions {
+interface CommonFilterOptions {
   image: MemoryImage;
   maskChannel?: Channel;    // Channel to use as mask (default: Channel.luminance)
   mask?: MemoryImage;       // Mask image
 }
 ```
 
-When a `mask` is provided, the filter only affects pixels where the mask channel is non-zero.
+When a `mask` is provided, its `maskChannel` value normally acts as a
+normalized blend weight (0 leaves the pixel unchanged, 1 applies the full
+effect), not a binary on/off switch. (`bleachBypass` currently blends with
+`amount` rather than the mask-weighted amount in its masked branch.)
 
 Several filters that average or blend colors also accept:
 
@@ -58,9 +65,9 @@ interface AdjustColorOptions {
   saturation?: number;    // Saturation multiplier (default: 1)
   brightness?: number;    // Brightness multiplier (default: 1)
   gamma?: number;         // Gamma exponent (default: 1)
-  exposure?: number;      // Exposure multiplier (default: 1)
+  exposure?: number;      // Exposure adjustment in stops, clamped to 0-1000 before 2 ** exposure (0 = no change)
   hue?: number;           // Hue shift in degrees (default: 0)
-  amount?: number;        // Blend with the original, 0-1 (default: 1)
+  amount?: number;        // Blend with the original, clamped to 0-1000 (default: 1)
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -73,13 +80,15 @@ Filter.adjustColor({ image, brightness: 1.1, contrast: 1.2, saturation: 1.5 });
 
 ### `contrast(opt: ContrastOptions): MemoryImage`
 
-Adjusts image contrast. `contrast` is on a **0-100** scale, where `100` leaves
-the image unchanged; it is not a 1.0 multiplier.
+Adjusts image contrast. `100` is the neutral value and returns the image
+unchanged; values above 100 increase contrast (proportional mode scales by
+`(contrast / 100)^2`) and values below 100 decrease it. The input is not
+clamped to 0-100.
 
 ```typescript
 interface ContrastOptions {
   image: MemoryImage;
-  contrast: number;         // 0-100, 100 = no change
+  contrast: number;         // 100 = no change; no 0-100 clamp
   mode?: ContrastMode;      // proportional (default) or scurve
   maskChannel?: Channel;
   mask?: MemoryImage;
@@ -178,12 +187,14 @@ interface SolarizeOptions {
 
 ### `monochrome(opt: MonochromeOptions): MemoryImage`
 
-Maps luminance to a two-color gradient.
+Maps luminance through a black to `color` (midtones) to white gradient. `color`
+is the midtone tint color, not the color of white areas (default approximately
+`(0.45, 0.6, 0.3)`).
 
 ```typescript
 interface MonochromeOptions {
   image: MemoryImage;
-  color?: Color;            // Color for "white" areas
+  color?: Color;            // Midtone color
   amount?: number;          // Blend amount 0-1 (default: 1)
   maskChannel?: Channel;
   mask?: MemoryImage;
@@ -192,7 +203,10 @@ interface MonochromeOptions {
 
 ### `normalize(opt: NormalizeOptions): MemoryImage`
 
-Normalizes the image histogram to use the full dynamic range. Both `min` and
+Linearly rescales all channel values (including alpha) from the image's global
+minimum/maximum channel values to the inclusive `[min, max]` target range; it
+does not build a histogram. If `min > max` the endpoints are swapped, and if
+all channel values are equal the image is returned unchanged. Both `min` and
 `max` are required.
 
 ```typescript
@@ -450,7 +464,8 @@ interface VignetteOptions {
 
 ### `dropShadow(opt: DropShadowOptions): MemoryImage`
 
-Adds a drop shadow to non-transparent pixels. This filter does not take a mask.
+Adds a drop shadow to non-transparent pixels. Returns a **new** 4-channel image
+and does not modify the input. This filter does not take a mask.
 
 ```typescript
 interface DropShadowOptions {
@@ -577,11 +592,11 @@ different sizes.
 interface CopyImageChannelsOptions {
   image: MemoryImage;       // Destination
   from: MemoryImage;        // Source
-  red?: Channel;            // Source channel for the destination red (default: red)
-  green?: Channel;
+  red?: Channel;            // Source channel for destination red; omitted leaves destination red unchanged
+  green?: Channel;          // Same omitted-means-unchanged rule
   blue?: Channel;
   alpha?: Channel;
-  scaled?: boolean;         // Scale source coordinates to the destination (default: false)
+  scaled?: boolean;         // Resample from across destination dimensions (default: false)
   maskChannel?: Channel;
   mask?: MemoryImage;
 }
@@ -672,7 +687,8 @@ interface ReinhardToneMapOptions {
 
 ### `remapColors(opt: RemapColorsOptions): MemoryImage`
 
-Remaps color channels from other channels of the same pixel.
+Remaps color channels from other channels of the same pixel. This filter does
+not take a mask.
 
 ```typescript
 interface RemapColorsOptions {
@@ -681,14 +697,13 @@ interface RemapColorsOptions {
   green?: Channel;
   blue?: Channel;
   alpha?: Channel;
-  maskChannel?: Channel;
-  mask?: MemoryImage;
 }
 ```
 
 ### `histogramEqualization(opt: HistogramEqualizationOptions): MemoryImage`
 
-Equalizes the image histogram.
+Equalizes the image histogram. Paletted, floating-point, or fewer-than-3-channel
+inputs are converted first, in which case a new image is returned.
 
 ```typescript
 interface HistogramEqualizationOptions {
@@ -703,7 +718,9 @@ interface HistogramEqualizationOptions {
 
 ### `histogramStretch(opt: HistogramStretchOptions): MemoryImage`
 
-Stretches the histogram, optionally clipping a ratio from both ends.
+Stretches the histogram, optionally clipping a ratio from both ends. Paletted,
+floating-point, or fewer-than-3-channel inputs are converted first, in which
+case a new image is returned.
 
 ```typescript
 interface HistogramStretchOptions {
@@ -749,8 +766,11 @@ const indexed = Filter.quantize({
 });
 ```
 
-`quantize` is implemented on top of `ditherImage`. The `binary` method uses
-`BinaryQuantizer`; a color count below 4 uses `OctreeQuantizer`.
+`quantize` is implemented on top of `ditherImage`. `method: octree` or a color
+count below 4 selects `OctreeQuantizer` (the `< 4` condition wins even for
+`binary`); otherwise `binary` uses `BinaryQuantizer` and `neuralNet` uses
+`NeuralQuantizer`. Its default scan order is `raster` (unlike `ditherImage`'s
+`zigzag`), and `ditherScanOrder` takes precedence over `ditherSerpentine`.
 
 ---
 

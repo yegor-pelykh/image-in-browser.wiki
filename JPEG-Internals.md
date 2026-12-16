@@ -79,7 +79,7 @@ The parsed in-memory representation of a complete JPEG file. This is the top-lev
 ```typescript
 class JpegData {
   // Static constants
-  static readonly dctZigZag: number[];          // 64-element zigzag order array
+  static readonly dctZigZag: number[];          // 80 elements: 64 zigzag entries + 16 trailing 63 safety entries
   static readonly dctSize = 8;                  // DCT block size
   static readonly dctSize2 = 64;                // DCT block element count
   static readonly numQuantizationTables = 4;    // Max quantization tables
@@ -121,7 +121,7 @@ class JpegData {
 
 | Method | Description |
 |--------|-------------|
-| `validate(bytes)` | Checks if `bytes` is a valid JPEG (finds SOI marker) |
+| `validate(bytes)` | Checks that `bytes` starts with SOI and contains a supported SOF0/SOF1/SOF2 marker and an SOS marker |
 | `readInfo(bytes)` | Parses header-only metadata without decoding pixels |
 | `read(bytes)` | Full decode: parses all segments, builds huffman trees, reads scans |
 | `decodeImage(bytes)` | Reads and renders in one step; honors `maxPixels` and `scale` |
@@ -141,7 +141,7 @@ pixel budget.
 
 ## `JpegFrame`
 
-Represents a JPEG frame header (SOF0-SOF15 segment).
+Represents a JPEG frame header (SOF0, SOF1 or SOF2; other SOF markers are rejected).
 
 ```typescript
 class JpegFrame {
@@ -167,14 +167,18 @@ class JpegFrame {
   readonly mcusPerLine: number;
   readonly mcusPerColumn: number;
 
-  prepare(): void;
+  prepare(opts?: { dcOnly?: boolean; band?: boolean }): void;
 }
 ```
+
+`prepare()` computes sampling/MCU counts and allocates the component coefficient
+buffers; `dcOnly` keeps only each block's DC coefficient and `band` keeps one
+row of MCUs for row-at-a-time decoding.
 
 | Property | Description |
 |----------|-------------|
 | `components` | Map of component ID to JpegComponent |
-| `componentsOrder` | Component IDs in scan order |
+| `componentsOrder` | Component IDs in frame-header (SOF) order |
 | `extended` | True for an extended sequential (SOF1) frame |
 | `progressive` | True for progressive JPEG (multiple scans) |
 | `precision` | Sample precision (8 or 12) |
@@ -229,12 +233,12 @@ class JpegComponent {
 
 | Property | Description |
 |----------|-------------|
-| `hSamples` | Horizontal sampling factor (1 or 2) |
-| `vSamples` | Vertical sampling factor (1 or 2) |
+| `hSamples` | Horizontal sampling factor (1-4; `maxSamplingFactor` is 4) |
+| `vSamples` | Vertical sampling factor (1-4; `maxSamplingFactor` is 4) |
 | `coefficients` | Flat `Int16Array` of 8x8 DCT coefficients |
 | `blocksPerLine` / `blocksPerColumn` | Blocks per row/column |
 | `blocksPerLineForMcu` / `blocksPerColumnForMcu` | Block counts including MCU padding |
-| `dcOnly` | JPEG encodes only DC coefficients when decoding at reduced scale |
+| `dcOnly` | True only for 1/8-scale decoding (`scale === 8`), when each block keeps only its DC coefficient |
 | `bandBlockRows` | How many block rows of the current band are available |
 | `quantizationTable` | Reference to the quantization table for this component |
 | `huffmanTableDC` / `huffmanTableAC` | Huffman trees for DC/AC coefficients |
@@ -272,7 +276,11 @@ class JpegComponentData {
 Represents a JPEG scan (SOS segment). Handles the actual bitstream decoding of DCT coefficients.
 
 ```typescript
-type DecodeFunction = (component: JpegComponent, block: Int32Array) => void;
+type DecodeFunction = (
+  component: JpegComponent,
+  coefficients: Int16Array,
+  offset: number
+) => void;
 
 class JpegScan {
   constructor(
@@ -321,13 +329,18 @@ class JpegScan {
 | `eobrun` | End-of-band run length (progressive AC refinement) |
 | `resetInterval` | MCU restart interval (from DRI marker) |
 
+Progressive AC refinement applies the successive-approximation correction bit
+away from zero: when the correction bit is set, a positive coefficient adds
+`1 << successive` and a negative coefficient subtracts it (`refineAC`), matching
+baseline JPEG coefficients.
+
 ---
 
 ## Huffman Coding
 
 ### `JpegHuffman`
 
-A complete Huffman table definition (DHT segment).
+Build-time node used while constructing a Huffman lookup tree from DHT code lengths.
 
 ```typescript
 class JpegHuffman {
@@ -341,17 +354,14 @@ class JpegHuffman {
 ### `HuffmanNode`, `HuffmanParent`, `HuffmanValue`
 
 ```typescript
-class HuffmanNode {
+abstract class HuffmanNode {}
+
+class HuffmanParent extends HuffmanNode {
   readonly children: (HuffmanNode | undefined)[];
+}
+
+class HuffmanValue extends HuffmanNode {
   readonly value: number;
-}
-
-class HuffmanParent {
-  // Internal parent node (branch)
-}
-
-class HuffmanValue {
-  // Leaf node containing a decoded value
 }
 ```
 
@@ -396,9 +406,11 @@ class JpegIccProfileReader {
 
 ### `RestartDecode`
 
-Internal control-flow error class used to restart a scan at a `RSTn` restart
-marker. It extends `Error` and is exported for completeness; application code
-should not need it.
+Internal control-flow error class thrown when streaming/band decoding must
+fall back to a full decode (for example, when another scan follows
+already-converted bands). It extends `Error` and is exported for completeness;
+application code should not need it. `RSTn` markers themselves are consumed
+directly by the scan decoder.
 
 ---
 
@@ -407,7 +419,7 @@ should not need it.
 Dequantization and inverse DCT.
 
 ```typescript
-class JpegQuantize {
+abstract class JpegQuantize {
   static quantizeAndInverse(
     quantizationTable: Int16Array,
     coefficients: Int16Array,

@@ -66,7 +66,7 @@ Creates a copy of another `MemoryImage`. Parameters control what is cloned.
 |-----------|------|---------|-------------|
 | `other` | `MemoryImage` | **required** | Source image |
 | `skipAnimation` | `boolean` | `false` | Skip cloning animation frames |
-| `skipPixels` | `boolean` | `false` | Skip copying pixel data (shares buffer) |
+| `skipPixels` | `boolean` | `false` | Skip copying root-frame pixel data (allocates zero-filled root data); animation subframes are still copied with pixels |
 
 ### `fromBytes(opt: MemoryImageFromBytesOptions): MemoryImage`
 
@@ -80,7 +80,7 @@ Extends `MemoryImageCreateOptions`:
 |-----------|------|----------|-------------|
 | `bytes` | `ArrayBufferLike` | **Yes** | Raw pixel buffer |
 | `byteOffset` | `number` | No | Byte offset into buffer |
-| `rowStride` | `number` | No | Bytes per row (default: `width * numChannels * bytesPerChannel`) |
+| `rowStride` | `number` | No | Bytes per row (default: `getRowStride(width, numChannels, format)` — packed bit stride for uint1/uint2/uint4, otherwise `width * numChannels * FormatSize.get(format)`) |
 | `channelOrder` | `ChannelOrder` | No | Channel layout of the input buffer; if `numChannels` is omitted, its channel count is used |
 | *(all `MemoryImageCreateOptions` fields)* | | | |
 
@@ -162,7 +162,12 @@ convert as needed; codecs call them when writing or reading the profile.
 
 ### `getPixel(x, y, pixel?): Pixel`
 
-Returns the pixel at coordinates `(x, y)`. Out of bounds returns `UndefinedPixel`.
+Returns a pixel accessor positioned at coordinates `(x, y)`. It does not
+perform bounds checks (the returned pixel reports `isValid === false` when out
+of range, and currently also for the last row and column because `isValid`
+tests `< width - 1` / `< height - 1`); use `getPixelSafe` to get
+`UndefinedPixel` for out-of-bounds coordinates, or `getPixelClamped` to clamp
+coordinates. If the image has no data, it returns `UndefinedPixel`.
 
 ```typescript
 const pixel = image.getPixel(10, 20);
@@ -179,11 +184,12 @@ Clamps coordinates to `[0, width-1]` and `[0, height-1]` and returns that pixel.
 
 ### `getPixelIndex(x, y): number`
 
-Returns the palette index at `(x, y)`. For paletted images only.
+Returns the palette index at `(x, y)` (for a non-paletted image, `Pixel.index`
+returns the first color channel value).
 
 ### `getPixelInterpolate(fx: number, fy: number, interpolation = Interpolation.linear): Color`
 
-Returns an interpolated color value at fractional coordinates. Does NOT return a Pixel, but a Color.
+Returns an interpolated color value at fractional coordinates. It returns a `Color`; with `Interpolation.nearest` it returns the `Pixel` from `getPixelSafe` (which also implements `Color`).
 
 Taps with different alpha are weighted by alpha, so the colors of fully transparent pixels do not bleed into visible edges.
 
@@ -211,7 +217,7 @@ Sets the palette index at `(x, y)`.
 
 ### `setPixelR(x, y, value: number): void`
 
-Sets the red channel at `(x, y)`.
+Sets the red channel at `(x, y)` (or the palette index for paletted images).
 
 ### `setPixelRgb(x, y, r, g, b): void`
 
@@ -223,18 +229,25 @@ Sets RGBA channels at `(x, y)`.
 
 ### `clear(color?: Color): void`
 
-Fills the entire image with the given color. Defaults to transparent black.
+Fills the entire image with the given color. Without a color it zero-fills all
+channels (transparent black for images with alpha, black for RGB). The concrete
+implementation is currently present only for `uint8` and `float32` data; the
+other `MemoryImageData*` formats have no-op `clear` methods. For paletted
+images, `clear` writes the color's raw channel values into the index buffer
+directly (for example `color.r` for a 1-channel palette image) rather than
+resolving palette colors.
 
 ### `clone(opt?: MemoryImageCloneOptions): MemoryImage`
 
-Deep-copies the image.
+Copies pixel data and metadata. Palette backing buffers and extra-channel data
+are shared with the original (not a full deep copy).
 
 ### `MemoryImageCloneOptions`
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `skipAnimation` | `boolean` | `false` | Skip cloning frames |
-| `skipPixels` | `boolean` | `false` | Skip copying pixel data |
+| `skipPixels` | `boolean` | `false` | Skip copying root-frame pixel data (leaves zero-filled root pixels; animation subframes are still copied) |
 
 ### `convert(opt: MemoryImageConvertOptions): MemoryImage`
 
@@ -257,7 +270,7 @@ Exports pixel data as a `Uint8Array`.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `order` | `ChannelOrder` | current layout | Requested channel layout |
-| `alpha` | `number` | -- | Alpha value used when the requested order adds an alpha channel |
+| `alpha` | `number` | `maxChannelValue` | Alpha value used when the requested order adds an alpha channel (opaque by default) |
 
 If `order` asks for a different number of channels than the image has (for
 example `rgba` for a 3-channel image), the image is converted first; `alpha`
@@ -294,7 +307,9 @@ Remaps the channel layout of the image.
 
 ### `addFrame(image?: MemoryImage): MemoryImage`
 
-Adds a new frame. If no image is provided, a copy of the current frame is used.
+Adds a new frame and returns it. If no image is provided, a new frame with the
+same dimensions/metadata is created with zero-filled pixels (`MemoryImage.from(this,
+true, true)`).
 
 ### `getFrame(index: number): MemoryImage`
 

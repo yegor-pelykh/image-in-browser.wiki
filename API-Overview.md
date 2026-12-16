@@ -221,10 +221,10 @@ Functions and constants: `encodeVP8`, `importYuv`, `computeMatches`, `optimalCov
 | `Crc32` | Abstract class | CRC32 checksum |
 | `ArrayUtils` | Abstract class | Array copy/fill/generate utilities |
 | `BitUtils` | Abstract class | Bit/int/float conversion |
-| `MathUtils` | Abstract class | Clamp, lerp, fractal, etc. |
+| `MathUtils` | Abstract class | Clamp, mix, smoothStep, vector math, etc. |
 | `MapUtils` | Abstract class | Map helper |
 | `RandomUtils` | Abstract class | Random number generation |
-| `StringUtils` | Abstract class | UTF-8 encoding |
+| `StringUtils` | Abstract class | String/byte code-point conversion |
 | `ImageUtils` | Abstract class | `circleTest`, `clipLine` geometry helpers |
 | `inflate` | Function | Bounded zlib decompression |
 | `deflateZlib` / `inflateZlib` | Function | Zlib deflate/inflate (exported aliases of the Packer functions) |
@@ -233,7 +233,7 @@ Functions and constants: `encodeVP8`, `importYuv`, `computeMatches`, `optimalCov
 | `Interpolation` | Enum | nearest, linear, cubic, average |
 | `TypedArray` | Type | Union of all TypedArray types |
 | `BufferEncoding` | Type | Buffer encoding string literals |
-| `CompressionLevel` | Type | PNG compression level (-1 to 9) |
+| `CompressionLevel` | Type | PNG compression level (0-9; `-1` is in the type but not handled by the deflate implementation) |
 
 → [[Common Utilities|Common-Utilities]]
 
@@ -260,7 +260,7 @@ GIF and WebP decoders expose a mutable `maxPixels` property instead.
 |------|-------------|
 | `LibError` | Base error class for the library, extends `Error` |
 | `InvalidPngData` | Internal error thrown by the PNG decoder for truncated rows or unknown filters |
-| `RestartDecode` | Internal control-flow error used by JPEG restart markers |
+| `RestartDecode` | Internal control-flow error thrown when a band-streamed JPEG scan cannot continue in banded mode; caught by `JpegData.decodeImage` to fall back to full decoding |
 
 ---
 

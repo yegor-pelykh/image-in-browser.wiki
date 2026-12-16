@@ -9,15 +9,17 @@ Internal deflate/inflate compression and binary I/O functions used by the PNG en
 
 ## Public Compression Helpers
 
-### `deflateZlib(data: Uint8Array, opt?: DeflateOptions): Uint8Array`
+### `deflateZlib(data: Uint8Array, opt?: { level: number }): Uint8Array`
 
 Public alias of the Packer `deflate`. Compresses data using deflate with a
-standard zlib wrapper (2-byte header + 4-byte Adler-32 checksum).
+standard zlib wrapper (2-byte header + 4-byte Adler-32 checksum). `DeflateOptions`
+is an internal (non-exported) interface whose `level` field is required; when
+`opt` is omitted, the runtime defaults to level `6`.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `data` | `Uint8Array` | **Yes** | -- | Uncompressed input bytes |
-| `opt.level` | `number` | No | `6` | Compression level: `0` (no compression) to `9` (maximum) |
+| `opt.level` | `number` | Conditional | `6` | Required when `opt` is provided; compression level `0` (no compression) to `9` (maximum) |
 
 **Returns:** `Uint8Array` -- Compressed bytes with zlib header and checksum.
 
@@ -57,18 +59,14 @@ const capped = inflate(untrustedZlib, 1024 * 1024);
 
 These operate on raw deflate streams without zlib headers or checksums. Used internally when the container format (e.g., TIFF zip/deflate) handles its own framing. **Not exported publicly.**
 
-### `deflateRaw(data: Uint8Array, out: Uint8Array, opos: number, lvl: number): number`
+### `deflateRaw(data: Uint8Array, opt?: { level: number }): Uint8Array`
 
-Raw deflate compression. Writes directly to a pre-allocated output buffer.
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `data` | `Uint8Array` | **Yes** | Uncompressed input |
-| `out` | `Uint8Array` | **Yes** | Pre-allocated output buffer (must be large enough) |
-| `opos` | `number` | **Yes** | Starting write position in output buffer |
-| `lvl` | `number` | **Yes** | Compression level (0-9) |
-
-**Returns:** `number` -- Number of bytes written to output.
+Raw deflate compression returning a new buffer without zlib headers or
+checksum. When `opt` is provided, `level` is required by the TypeScript type;
+the runtime default is `6`, and levels `0`-`9` are accepted. The lower-level
+`f.ts` helper writes directly into a pre-allocated buffer
+(`deflateRaw(data, out, opos, lvl): number`; imported as `f_deflateRaw` inside
+`packer.ts`).
 
 ### `inflateRaw(file: Uint8Array, buf?: Uint8Array): Uint8Array`
 
@@ -91,7 +89,7 @@ The Packer's `deflate` defaults to level `6`.
 
 ## Binary I/O Functions
 
-Low-level functions for reading and writing integers and strings on `Uint8Array` buffers. All multi-byte integers use **big-endian** byte order. **These are internal and not exported from the package barrel.**
+Low-level functions for reading and writing integers and strings on `Uint8Array` buffers. All multi-byte integers use **little-endian** byte order. **These are internal and not exported from the package barrel.**
 
 ### `readUshort(buff: Uint8Array, p: number): number`
 
@@ -113,9 +111,11 @@ Writes a 32-bit unsigned integer at byte position `p`.
 
 Reads a UTF-8 encoded string of byte length `len` starting at position `p`.
 
-### `writeUTF8(buff: Uint8Array, p: number, str: string): void`
+### `writeUTF8(buff: Uint8Array, p: number, str: string): number`
 
-Writes a string encoded as UTF-8 at position `p`.
+Writes a string encoded as UTF-8 at position `p` and returns the number of
+bytes written. The invalid-code-point throw branch is currently unreachable for
+JS strings, and surrogate pairs are encoded as separate 3-byte sequences.
 
 ### `sizeUTF8(str: string): number`
 

@@ -32,7 +32,8 @@ class IccProfile {
 | `decompressed()` | Returns raw profile bytes, inflating if needed |
 | `clone()` | Deep copy |
 
-Decompression is bounded to 16 MB, so a malformed compressed profile cannot
+Decompression stops at 16 MB and silently truncates larger profiles (storing
+the truncated result as uncompressed), so a malformed compressed profile cannot
 expand without limit.
 
 ### `IccProfileCompression`
@@ -57,7 +58,10 @@ profile on the frames they produce.
 import { decodeJpg, encodePng } from 'image-in-browser';
 
 const image = decodeJpg({ data: jpgBytes });
-if (image?.iccProfile) {
+if (!image) {
+  throw new Error('Decode failed');
+}
+if (image.iccProfile) {
   console.log(image.iccProfile.name);
   console.log(image.iccProfile.compression);
 }

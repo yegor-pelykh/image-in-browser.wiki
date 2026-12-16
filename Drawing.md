@@ -1,6 +1,6 @@
 # Drawing
 
-The `Draw` abstract class provides static methods for drawing 2D primitives on `MemoryImage` instances. All operations support configurable blend modes, alpha channels, optional linear-light blending, and masking. Drawing methods modify the image in place and return it, except `maskFlood`, which returns a `Uint8Array` mask. `compositeImage` expands a paletted destination to full color, in which case it returns a new, non-indexed image.
+The `Draw` abstract class provides static methods for drawing 2D primitives on `MemoryImage` instances. Most operations support configurable blend modes, alpha channels, optional linear-light blending, and masking (exceptions are noted below). Drawing methods modify the destination image in place and return it, except `maskFlood`, which returns a `Uint8Array` mask. `compositeImage` returns a new, non-indexed image when `dst` has a palette and `blend !== BlendMode.direct` (leaving the original `dst` unchanged); with `direct` blend it writes into the paletted destination.
 
 ---
 
@@ -68,8 +68,9 @@ expose it; it is used internally by the antialiased circle routine.
 
 ## Draw Methods
 
-All methods return `MemoryImage` (the same image, for chaining), except
-`maskFlood`, which returns a `Uint8Array`.
+All methods return `MemoryImage` (usually the same image, for chaining;
+`compositeImage` may return a new image as noted above), except `maskFlood`,
+which returns a `Uint8Array`.
 
 ### `drawLine(opt: DrawLineOptions): MemoryImage`
 
@@ -138,7 +139,7 @@ Draw.drawCircle({
 
 ### `drawPixel(opt: DrawPixelOptions): MemoryImage`
 
-Draws a single pixel with optional blending and masking.
+Draws a single pixel with optional blending and masking. Masking and blending are bypassed when `blend` is `BlendMode.direct` or the destination has a palette (the pixel is set directly).
 
 ```typescript
 interface DrawPixelOptions {
@@ -187,8 +188,9 @@ Draw.drawPolygon({ image, vertices: triangle, color: red });
 
 ### `drawRect(opt: DrawRectOptions): MemoryImage`
 
-Draws a rectangle outline. Rounded corners are supported, but the outline is
-not antialiased.
+Draws a rectangle outline. Straight edges (and default square corners) are not
+antialiased; rounded corners are drawn with the antialiased circle routine.
+`thickness` is ignored when `radius > 0`.
 
 ```typescript
 interface DrawRectOptions {
@@ -289,8 +291,9 @@ interface FillPolygonOptions {
 
 ### `fillRect(opt: FillRectOptions): MemoryImage`
 
-Fills a rectangle. Rounded corners are supported, but there is no antialias
-option.
+Fills a rectangle. Rounded corners are supported and are always antialiased
+(there is no antialias option). `alphaBlend` only affects the non-rounded path
+(when `radius` is 0).
 
 ```typescript
 interface FillRectOptions {
@@ -298,7 +301,7 @@ interface FillRectOptions {
   rect: Rectangle;
   color: Color;
   radius?: number;       // Rounded corners radius (default: 0)
-  alphaBlend?: boolean;  // Default: true
+  alphaBlend?: boolean;  // Default: true (ignored for rounded corners)
   mask?: MemoryImage;
   maskChannel?: Channel;
 }
@@ -385,9 +388,15 @@ Most drawing options share these optional parameters:
 | `mask` | `MemoryImage` | -- | Image used as a mask |
 | `maskChannel` | `Channel` | `luminance` | Channel of the mask to use |
 
-`fill`, `fillRect` and `maskFlood` do not blend and have no `blend`/`linearBlend`
-options. When a `mask` is provided, drawing only affects pixels where the mask
-channel is non-zero. See [[Linear Light|Linear-Light]] for `linearBlend`.
+`fill`, `fillRect`, `fillFlood` and `maskFlood` have no `blend`/`linearBlend`
+options; `maskFlood` also takes no color or mask options. `fillRect` supports
+alpha blending through `alphaBlend` when `radius` is 0. When a `mask` is
+provided, its `maskChannel` value normally acts as a normalized blend weight
+(0 leaves the pixel unchanged, 1 applies the full effect), rather than a binary
+switch. Exceptions: `drawPixel` bypasses masking and blending for paletted
+destinations or `BlendMode.direct`, and antialiased `drawLine` with
+`thickness: 1` does not forward the mask.
+See [[Linear Light|Linear-Light]] for `linearBlend`.
 
 ---
 

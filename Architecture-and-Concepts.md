@@ -32,6 +32,7 @@ The central design principle is **format independence**. Once an image is decode
 import { decodeJpg, Filter, Transform, Interpolation, encodePng } from 'image-in-browser';
 
 const image = decodeJpg({ data: jpgBytes });
+if (!image) throw new Error('Decode failed');
 Filter.grayscale({ image });
 const thumb = Transform.copyResize({ image, width: 200, interpolation: Interpolation.cubic });
 const pngBytes = encodePng({ image: thumb, level: 9 });
@@ -82,13 +83,14 @@ MemoryImage
   │     ├── palette (optional, for indexed color)
   │     └── buffer (raw ArrayBuffer)
   ├── frames[] (for animated images: GIF, APNG, WebP)
-  ├── exifData: ExifData | undefined
+  ├── exifData: ExifData
   ├── iccProfile: IccProfile | undefined
   └── textData: Map<string,string> | undefined
 ```
 
-EXIF is documented in [[EXIF Metadata|EXIF]], and ICC color profiles in
-[[ICC Profiles|ICC-Profiles]].
+`exifData` is always available (created lazily); use `hasExif` to test whether
+metadata actually exists. EXIF is documented in [[EXIF Metadata|EXIF]], and ICC
+color profiles in [[ICC Profiles|ICC-Profiles]].
 
 ## Color Model
 
@@ -197,12 +199,16 @@ Untrusted input is guarded in two ways:
 - **Size limits.** Every decoder has a maximum pixel count (`maxPixels`). A file
   that declares more throws `LibError` before pixel buffers are allocated. The
   shared default is `defaultMaxPixels` (2^28, or 16384 x 16384); change it with
-  `setDefaultMaxPixels`, or pass a per-decoder value. Animated decodes count all
-  frames against `PixelBudget`. A value `<= 0` disables the limit.
+  `setDefaultMaxPixels`, or configure a per-decoder limit. Most decoders accept
+  `maxPixels` as a constructor argument (`BmpDecoder` as its second argument);
+  `GifDecoder` and `WebPDecoder` expose a mutable `maxPixels` property instead.
+  Animated decodes count all frames against `PixelBudget`. A value `<= 0`
+  disables the limit.
 - **Error normalization.** Decoders wrap unexpected exceptions in `LibError`, so
-  malformed data only ever throws a library error. Corrupt or truncated PNG
-  pixel data yields `undefined` from `PngDecoder.decode`, and the EXIF reader is
-  bounded against looping IFD chains and oversized tag values.
+  malformed data only ever throws a library error. Invalid or unsupported
+  headers may return `undefined` depending on the decoder; corrupt or truncated
+  PNG pixel data yields `undefined` from `PngDecoder.decode`, and the EXIF
+  reader is bounded against looping IFD chains and oversized tag values.
 
 JPEG additionally supports scaled decoding: `decodeJpg({ data, scale: 2 })` or
 `new JpegDecoder(maxPixels, 2)` decodes at 1/2, 1/4 or 1/8 size while reading
@@ -223,9 +229,9 @@ and convert back:
   `stretchDistortion`, `vignette`, `separableConvolution`.
 - Transforms: `copyResize`, `resize`, `copyRotate`, `copyRectify`,
   `copyResizeCropSquare`.
-- Drawing: line/circle/polygon/rect outlines, circle/polygon fills and
-  `compositeImage` take `linearBlend`; the flat `fill`/`fillRect` operations do
-  not blend and have no such option.
+- Drawing: line/circle/polygon/rect outlines, circle/polygon fills, `drawPixel`
+  and `compositeImage` take `linearBlend`; the flat `fill`/`fillRect` operations
+  have no blend mode and no such option.
 
 The conversion is done on a float32 working copy, so it is slower and uses more
 memory. `ColorUtils.srgbToLinear` and `ColorUtils.linearToSrgb` expose the same
@@ -239,7 +245,7 @@ See [[Linear Light|Linear-Light]] for the full list of options and trade-offs.
 
 ## Draw Blend Modes
 
-All drawing operations support 15 compositing blend modes:
+Drawing operations that accept `blend` support 15 compositing blend modes (flat `fill`, `fillRect` and `fillFlood` do not accept `blend`):
 
 `direct`, `alpha`, `lighten`, `screen`, `dodge`, `addition`, `darken`, `multiply`, `burn`, `overlay`, `softLight`, `hardLight`, `difference`, `subtract`, `divide`
 

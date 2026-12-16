@@ -1,4 +1,4 @@
-# image-in-browser v3.8.0
+# image-in-browser v3.9.1
 
 **image-in-browser** is a zero-dependency, pure TypeScript image processing library for the browser and client-side JavaScript runtimes. It provides encoding, decoding, transformation, filtering, and drawing capabilities for 11 image formats (plus CUR cursor output) -- no native addons, no WASM, no server-side Node.js required.
 
@@ -16,7 +16,7 @@
 - **[[Palette|Palette]]** -- Indexed color palettes
 - **[[Color|Color]]** -- Color types and utilities
 - **[[Drawing|Drawing]]** -- 2D primitives: lines, circles, rects, polygons, fills, compositing
-- **[[Filters|Filters]]** -- 40+ image filters (blur, sharpen, invert, sepia, pixelate, ...)
+- **[[Filters|Filters]]** -- 40+ image filters (blur, invert, sepia, pixelate, ...; no dedicated sharpen filter — use `smooth` or `convolution`)
 - **[[Transform|Transform]]** -- Crop, resize, rotate, flip, trim, expand canvas, rectify
 - **[[Decoders & Encoders|Decoders-and-Encoders]]** -- Format-specific decoders and encoders
 - **[[Decoding Limits & Errors|Decoding-Limits]]** -- `maxPixels`, `PixelBudget`, scaled JPEG, error contract
@@ -46,7 +46,7 @@
 | PNG    | Yes | Yes | Yes (APNG) | Yes |
 | GIF    | Yes | Yes | Yes | Yes (binary) |
 | WebP   | Yes | Yes (lossless + lossy) | Yes | Yes |
-| TIFF   | Yes | Yes | Multi-page | Yes |
+| TIFF   | Yes | Yes | Multi-page (decode + encode) | Yes |
 | BMP    | Yes | Yes | No | Yes (32-bit) |
 | ICO    | Yes | Yes | No | Yes |
 | CUR    | No | Yes (hot spots) | No | Yes |
@@ -64,10 +64,11 @@ CUR is an ICO-family container: it is written by `CurEncoder` and cannot be deco
 - **Zero dependencies** -- Fully self-contained TypeScript
 - **11 image formats** -- Full encode/decode pipeline, plus CUR cursor output
 - **12 pixel formats** -- uint1 through float64, HDR and LDR
-- **40+ image filters** -- Blur, sharpen, dither, color adjustments, artistic effects
+- **40+ image filters** -- Blur, smoothing/sharpening via `smooth` or `convolution`, dither, color adjustments, artistic effects
 - **15 geometric transforms** -- Crop, resize, rotate, flip, trim, expand canvas, rectify
 - **2D drawing primitives** -- Lines, circles, rects, polygons, flood fill, compositing (15 blend modes)
 - **Linear-light blending** -- Optional `linearBlend` averaging/blending in physical light instead of sRGB
+- **Multi-page TIFF** -- Decode pages and encode every frame as a page
 - **EXIF metadata** -- Full read/write/inject support
 - **Color quantization** -- Octree, neural net, and binary quantizers
 - **Decode guards** -- `maxPixels` limits, scaled JPEG decoding, and `LibError` on malformed data
@@ -81,6 +82,7 @@ CUR is an ICO-family container: it is written by `CurEncoder` and cannot be deco
 import { decodePng, encodeJpg, Filter, JpegChroma } from 'image-in-browser';
 
 const image = decodePng({ data: pngBytes });
+if (!image) throw new Error('Decode failed');
 Filter.grayscale({ image });
 const jpgBytes = encodeJpg({ image, quality: 85, chroma: JpegChroma.yuv420 });
 ```

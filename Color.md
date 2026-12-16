@@ -14,8 +14,8 @@ interface Color {
   readonly maxIndexValue: number;
   readonly isLdrFormat: boolean;
   readonly isHdrFormat: boolean;
-  hasPalette: boolean;
-  palette: Palette | undefined;
+  readonly hasPalette: boolean;
+  readonly palette: Palette | undefined;
   index: number;
   r: number;
   g: number;
@@ -35,7 +35,7 @@ interface Color {
   setRgba(r: number, g: number, b: number, a: number): void;
   toArray(): number[];
   clone(): Color;
-  convert(opt?: ColorConvertOptions): Color;
+  convert(opt: ColorConvertOptions): Color;
   equals(other: Color | number[]): boolean;
 }
 ```
@@ -53,9 +53,9 @@ interface Color {
 | `maxChannelValue` | `number` | Maximum value per channel in native range |
 | `maxIndexValue` | `number` | Maximum palette index value |
 | `isLdrFormat` | `boolean` | `true` for uint1-uint8 |
-| `isHdrFormat` | `boolean` | `true` for uint16+, int*, float* |
-| `hasPalette` | `boolean` | Whether palette data is available |
-| `palette` | `Palette \| undefined` | Palette (get/set) |
+| `isHdrFormat` | `boolean` | `true` for uint16+, int*, float* (except `ColorFloat64`, which currently reports LDR/`false`) |
+| `hasPalette` | `boolean` | Whether palette data is available (read-only) |
+| `palette` | `Palette \| undefined` | Palette (read-only) |
 | `index` | `number` | Palette index (get/set) |
 
 ### Channels (Integer Range)
@@ -128,19 +128,19 @@ Returns channel values as a plain array `[r, g, b, a]` or `[l, a]` depending on 
 
 ### `clone(): Color`
 
-Returns a deep copy.
+Returns a new color wrapper; for typed-array-backed colors the underlying array is shared with the original (not a deep copy).
 
-### `convert(opt?: ColorConvertOptions): Color`
+### `convert(opt: ColorConvertOptions): Color`
 
-Converts to a different format.
+Converts to a different format. The `Color` interface requires `opt`; concrete color classes also accept an omitted options object (`convert()`).
 
 ```typescript
 const floatColor = uint8Color.convert({ format: Format.float32 });
 ```
 
-### `equals(other: Color): boolean`
+### `equals(other: Color | number[]): boolean`
 
-Returns `true` if all channel values match.
+Returns `true` if all channel values match another `Color`. Concrete color classes call `getChannel` on the argument, so passing a `number[]` can throw a `TypeError` (arrays are listed in the interface type but are not supported by the concrete implementations).
 
 ---
 
@@ -175,7 +175,7 @@ class ColorUint8 implements Color {
 | `ColorInt32` | `Int32Array` | 2147483647 | Yes |
 | `ColorFloat16` | `Uint16Array` | 1 | Yes |
 | `ColorFloat32` | `Float32Array` | 1 | Yes |
-| `ColorFloat64` | `Float64Array` | 1 | Yes |
+| `ColorFloat64` | `Float64Array` | 1 | No (currently reports LDR; `MemoryImageDataFloat64` reports HDR) |
 | `ColorRgb8 extends ColorUint8` | `Uint8Array` | 255 | No |
 | `ColorRgba8 extends ColorUint8` | `Uint8Array` | 255 | No |
 
@@ -234,6 +234,13 @@ ColorUtils.rgbToXyz(r: number, g: number, b: number): number[];
 ColorUtils.xyzToLab(x: number, y: number, z: number): number[];
 ColorUtils.rgbToLab(r: number, g: number, b: number): number[];
 ```
+
+`hslToRgb` takes `hue` in turns (`0`-`1`), normalized `saturation` and
+`lightness`, and writes 0-255 RGB values. `hsvToRgb` takes `hue` in degrees,
+normalized `saturation` and `value`, and writes normalized `0`-`1` RGB values.
+Its hue is normalized modulo 360: negative hues wrap into `[0, 360)`, `360`,
+`720`, etc. wrap to `0`, and non-finite hues (`NaN`, `±Infinity`) are treated
+as `0`. With `saturation === 0` it writes the clamped value to all channels.
 
 ### ConvertColorOptions
 

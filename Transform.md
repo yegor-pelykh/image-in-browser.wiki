@@ -1,6 +1,6 @@
 # Transform
 
-The `Transform` abstract class provides static methods for geometric image transforms: crop, resize, rotate, flip, trim, canvas expansion and perspective rectification. Methods that say "copy" in the name return a new `MemoryImage`; others operate in-place and return the same image, with the exceptions noted below. Paletted images are expanded to full color where interpolation is needed, so those calls return a new image.
+The `Transform` abstract class provides static methods for geometric image transforms: crop, resize, rotate, flip, trim, canvas expansion and perspective rectification. Methods that say "copy" in the name return a new `MemoryImage` unless a `toImage` destination is supplied, in which case they write into and return it; others operate in-place and return the same image, except `trim` (which returns a new image), `resize` when it needs a copy, and the exceptions noted below. Paletted inputs to `copyResize`, `resize`, `copyRotate` and `copyResizeCropSquare` are forced to `Interpolation.nearest` instead of being expanded; `copyRectify` expands palettes when interpolating.
 
 ---
 
@@ -27,7 +27,8 @@ one is present. See [[Linear Light|Linear-Light]] for what `linearBlend` changes
 
 ### `copyCrop(opt: CopyCropOptions): MemoryImage`
 
-Crops to a rectangular region. Returns a new image.
+Crops to a rectangular region. Returns a new image. `radius` rounds the corners
+(antialiased by default).
 
 ```typescript
 interface CopyCropOptions {
@@ -51,7 +52,11 @@ const cropped = Transform.copyCrop({
 
 ### `copyCropCircle(opt: CopyCropCircleOptions): MemoryImage`
 
-Crops to a circular region. Areas outside the circle become transparent.
+Crops to a circular region. Pixels mapped outside the source frame are cleared
+with `backgroundColor` if set, otherwise zero-filled. Pixels inside the source
+frame but outside the circle keep their original RGB values with alpha
+multiplied by the circle coverage (zero outside); on images without alpha the
+corners therefore remain unchanged.
 
 ```typescript
 interface CopyCropCircleOptions {
@@ -90,13 +95,16 @@ const square = Transform.copyResizeCropSquare({ image, size: 256 });
 
 ### `copyResize(opt: CopyResizeOptionsUsingWidth | CopyResizeOptionsUsingHeight): MemoryImage`
 
-Resizes to a specific width and/or height. Returns a new image.
+Resizes to a specific width and/or height. Returns a new image. An omitted
+(or `<= 0`) dimension is auto-calculated from the other one regardless of
+`maintainAspect`; `maintainAspect` only controls letterboxing/padding when both
+width and height are provided.
 
 ```typescript
 interface CopyResizeOptionsUsingWidth {
   image: MemoryImage;
   width: number;
-  height?: number;          // Optional - auto-calculated if maintainAspect is true
+  height?: number;          // Optional - auto-calculated from width when omitted or <= 0
   interpolation?: Interpolation;
   maintainAspect?: boolean;
   backgroundColor?: Color;   // Padding color if aspect doesn't match
@@ -135,8 +143,13 @@ const scaled = Transform.copyResize({
 
 ### `resize(opt: ResizeOptions): MemoryImage`
 
-Resizes in place. If the image has an EXIF orientation or `linearBlend` is used,
-the work happens on a copy and the returned image is that copy.
+Resizes in place and returns the same image when a supported in-place path
+applies. It returns a new image when `linearBlend` is active (non-nearest
+interpolation on a non-paletted image), when a non-1 EXIF orientation is baked,
+or when it falls back to `copyResize` (for example enlarging, cubic
+interpolation without the in-place fast path, or `maintainAspect` padding that
+shifts the image). Some nearest-neighbor enlargements are still done in place
+when the total pixel count does not increase.
 
 ```typescript
 interface ResizeOptions {
@@ -159,7 +172,9 @@ At least one of `width`/`height` is required; with neither, the method throws
 
 ### `copyRotate(opt: CopyRotateOptions): MemoryImage`
 
-Rotates by an arbitrary angle. Returns a new image with expanded bounds. New areas are filled transparent.
+Rotates by an arbitrary angle. Returns a new image with expanded bounds. New
+areas are zero-filled (transparent for images with alpha), or cleared with
+`image.backgroundColor` when one is set.
 
 ```typescript
 interface CopyRotateOptions {
@@ -235,7 +250,7 @@ const upright = Transform.bakeOrientation({ image });
 
 ### `copyExpandCanvas(opt: CopyExpandCanvasOptions): MemoryImage`
 
-Expands the canvas around the image with an optional background color. Returns a new image.
+Expands the canvas around the image with an optional background color. Returns a new image unless `toImage` is supplied, in which case it writes into and returns `toImage`.
 
 ```typescript
 interface CopyExpandCanvasOptions {
@@ -249,9 +264,12 @@ interface CopyExpandCanvasOptions {
 }
 ```
 
-Provide either `newWidth`/`newHeight` or `padding`, not both. New dimensions
-must be at least as large as the source, and `toImage`, if given, must already
-have those dimensions; otherwise `LibError` is thrown.
+Provide `newWidth`/`newHeight` or `padding`; supplying `padding` together with
+both `newWidth` and `newHeight` throws `LibError`. Providing `padding` together
+with only one of `newWidth`/`newHeight` is accepted and padding determines both
+dimensions. New dimensions must be at least as large as the source, and
+`toImage`, if given, must already have those dimensions; otherwise `LibError`
+is thrown.
 
 | `ExpandCanvasPosition` | Description |
 |------------------------|-------------|
@@ -276,8 +294,9 @@ const expanded = Transform.copyExpandCanvas({
 });
 ```
 
-Without a `backgroundColor`, the new area is left zero-filled: transparent for
-RGBA images and black for RGB images.
+Without a `backgroundColor`, a newly created image is zero-filled (transparent
+for RGBA images and black for RGB images), but a supplied `toImage` is not
+cleared, so its existing content remains in the new area.
 
 ---
 
@@ -285,7 +304,8 @@ RGBA images and black for RGB images.
 
 ### `copyRectify(opt: CopyRectifyOptions): MemoryImage`
 
-Warps a quadrilateral region to a rectangle.
+Warps a quadrilateral region to a rectangle. If `toImage` is supplied, writes
+into and returns that image instead of creating a new one.
 
 ```typescript
 interface CopyRectifyOptions {
@@ -319,12 +339,12 @@ const rectified = Transform.copyRectify({
 
 ### `trim(opt: TrimOptions): MemoryImage`
 
-Trims transparent or uniformly-colored edges from the image, in place.
+Trims transparent or uniformly-colored edges from the image and returns a new `MemoryImage` with all frames cropped using the computed trim rectangle. For `TrimMode.transparent` on a 3-channel (no-alpha) image it returns an untrimmed copy.
 
 ```typescript
 interface TrimOptions {
   image: MemoryImage;
-  mode?: TrimMode;          // transparent, topLeftColor, bottomRightColor
+  mode?: TrimMode;          // transparent, topLeftColor (default), bottomRightColor
   sides?: TrimSide;         // Bitmask of sides to trim
   fuzzy?: number;           // Color tolerance 0-1 (default: 0)
   padding?: number;         // Pixels left around the content (default: 0)
@@ -333,8 +353,8 @@ interface TrimOptions {
 
 | `TrimMode` | Description |
 |------------|-------------|
-| `transparent` | Trims edges that are fully transparent (default) |
-| `topLeftColor` | Trims edges matching the top-left pixel color |
+| `transparent` | Trims edges that are fully transparent |
+| `topLeftColor` | Trims edges matching the top-left pixel color (default) |
 | `bottomRightColor` | Trims edges matching the bottom-right pixel color |
 
 | `TrimSide` | Value | Description |
@@ -346,13 +366,13 @@ interface TrimOptions {
 | `all` | 15 | Trim all sides (default) |
 
 ```typescript
-import { Transform, TrimSide } from 'image-in-browser';
+import { Transform, TrimSide, TrimMode } from 'image-in-browser';
 
-// Trim transparent padding from all sides
-Transform.trim({ image });
+// Trim transparent padding from all sides (returns a new image)
+const trimmed = Transform.trim({ image, mode: TrimMode.transparent });
 
-// Trim only top and bottom transparent areas
-Transform.trim({ image, sides: TrimSide.top | TrimSide.bottom });
+// Trim only top and bottom areas matching the top-left color (default mode)
+const cropped = Transform.trim({ image, sides: TrimSide.top | TrimSide.bottom });
 ```
 
 ---

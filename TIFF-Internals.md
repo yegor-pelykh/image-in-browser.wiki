@@ -20,9 +20,11 @@ class TiffDecoder implements Decoder {
 }
 ```
 
-Deflate streams are decompressed into buffers bounded by the expected tile size,
-and a JPEG-compressed tile is decoded with `maxPixels` set to the tile size, so a
-small tile cannot declare a huge image. See
+Deflate, PackBits and subsampled-YCbCr streams are decompressed into buffers
+bounded by the expected tile/strip size, and a JPEG-compressed tile is decoded
+with `maxPixels` set to the tile size, so a small tile cannot declare a huge
+image. Header parsing reads at most 1024 IFDs and visits each IFD offset once,
+so malformed IFD chains cannot loop forever. See
 [[Decoding Limits & Errors|Decoding-Limits]] for the shared limit and budgets.
 The `exifData` property is described in [[EXIF Metadata|EXIF]].
 
@@ -93,7 +95,7 @@ constructor(p: InputBuffer<Uint8Array>)
 | `tileByteCounts` | `number[] \| undefined` | Tile data byte counts |
 | `tilesX` | `number` | Number of tiles horizontally |
 | `tilesY` | `number` | Number of tiles vertically |
-| `tileSize` | `number \| undefined` | Bytes per tile |
+| `tileSize` | `number \| undefined` | Samples per tile (`tileWidth * tileHeight * samplesPerPixel`); equals bytes per tile only for 8-bit samples |
 | `fillOrder` | `number` | Bit fill order (1 = MSB first, 2 = LSB first) |
 | `t4Options` | `number` | CCITT T4 options |
 | `t6Options` | `number` | CCITT T6 options |
@@ -108,6 +110,38 @@ constructor(p: InputBuffer<Uint8Array>)
 |--------|-----------|-------------|
 | `hasTag` | `hasTag(tag: number): boolean` | Checks if a tag exists |
 | `decode` | `decode(p: InputBuffer<Uint8Array>): MemoryImage` | Decodes the TIFF sub-image into a MemoryImage |
+
+### Decoding behavior
+
+- **YCbCr:** `TiffImageType.yCbCrSub` covers 8-bit, 3-sample YCbCr with
+  horizontal and vertical subsampling of 1, 2 or 4 and compression `none`,
+  `lzw`, `packBits`, `zip` or `deflate`. Data units are decoded as
+  `chromaSubH * chromaSubV` luma samples followed by Cb and Cr; chroma is
+  upsampled and converted to RGB. `ReferenceBlackWhite` (default
+  `[0, 255, 128, 255, 128, 255]`) and `YCbCrCoefficients` (default Rec. 601
+  `[0.299, 0.587, 0.114]`) are honored when present. JPEG or old-style JPEG
+  YCbCr with 8 bits and 3 samples is treated as `rgb` and decoded through the
+  JPEG decoder; other YCbCr layouts stay generic/raw.
+- **PackBits:** the last strip may contain fewer rows than `RowsPerStrip`;
+  `rowsInTile()` computes the stored row count so partial final strips decode
+  without treating missing rows as data. Literal and repeat runs are bounded
+  by the destination and source lengths.
+- **LZW:** in addition to standard TIFF LZW (MSB-first codes with delayed code
+  width changes), the decoder recognizes the pre-libtiff-5 compatibility
+  layout (LSB-first packing and its code-width change points) from the first
+  bytes of the strip and switches to it automatically. Each strip decode is
+  limited to the strip's byte count.
+- **Old-style JPEG:** when the JPEG header is stored at
+  `JPEGInterchangeFormat` and one scan is split across strips (the first strip
+  starts with an SOS marker), `oldJpegStream()` joins the header and strips
+  into one JPEG stream. If several strips are joined without an existing DRI
+  marker, a restart interval is computed from the sampling factors and
+  `RowsPerStrip`, DRI is inserted, and RSTn markers are placed between strips
+  as libtiff does. Tiled or otherwise laid-out files fall back to the normal
+  tile decoder.
+- **Fax:** CCITT Group 3 (1D/2D, including T4 alternating 1D/2D lines) and
+  Group 4 decoding; changing-element arrays are sized `width + 2` so line-end
+  elements at `width` and beyond do not overwrite adjacent rows.
 
 ---
 
@@ -264,7 +298,7 @@ class TiffBitReader {
 | Method | Description |
 |--------|-------------|
 | `readBits(numBits)` | Reads the specified number of bits and returns as an integer |
-| `readByte()` | Reads 8 bits, aligned to byte boundary |
+| `readByte()` | Reads the next 8 bits from the bit stream (not byte-aligned; spans bytes if the bit position is not on a byte boundary) |
 | `flushByte()` | Aligns to the next byte boundary (discards remaining bits), always returns 0 |
 
 ---
@@ -320,16 +354,63 @@ class LzwDecoder {
 | `p` | `InputBuffer<Uint8Array>` | Compressed LZW data input |
 | `out` | `Uint8Array` | Pre-allocated output buffer for decompressed pixels |
 
-> [!NOTE]
-> `LzwDecoder.decode()` throws `LibError` if the input data is corrupt or invalid;
-> the full decoder error contract is in [[Decoding Limits & Errors|Decoding-Limits]].
+Codes are read MSB-first with the standard TIFF code-width switch points. If
+the first bytes match the pre-libtiff-5 compatibility pattern (`0x00` followed
+by a byte with bit 0 set), the decoder reads LSB-first codes and uses the
+compatibility code-width switch points. Decoding stops when the output buffer
+is full or the end code is read. `TiffImage` catches LZW errors in the
+8/16/32/64-bit strip path and keeps the data decoded so far. See
+[[Decoding Limits & Errors|Decoding-Limits]] for the decoder error contract.
+
+---
+
+## `TiffEncoder`
+
+```typescript
+class TiffEncoder implements Encoder {
+  readonly supportsAnimation: boolean; // false
+  encode(opt: EncoderEncodeOptions): Uint8Array;
+}
+```
+
+`TiffEncoder` writes a big-endian (MM) TIFF through `ExifData.write`, with one
+uncompressed strip per page.
+
+- **Frames:** By default every `frame` in `image.frames` becomes a page in its
+  own IFD (`ifd0`, `ifd1`, ...); `singleFrame: true` writes only the image (the
+  first frame). An empty image or empty frame throws `LibError`.
+- **Page tags:** With more than one page each IFD gets `SubfileType = 2` and
+  `PageNumber = [index, totalPages]`. The single-page case omits them.
+- **Pixel layout:** `ImageWidth`, `ImageHeight`, `BitsPerSample`,
+  `SampleFormat` (`uint`/`int`/`float` from the format family),
+  `SamplesPerPixel`, `Compression = none`, `PhotometricInterpretation`
+  (grayscale `blackIsZero`, palette, or RGB), `RowsPerStrip = height`,
+  `PlanarConfiguration = 1`, `StripByteCounts = frame.byteLength`, and
+  `StripOffsets` pointing to the frame's raw pixel bytes in the TIFF data
+  area. HDR frames (`isHdrFormat`) are converted to `Format.uint8` before
+  writing.
+- **Alpha and palette:** 2- or 4-channel non-palette frames write
+  `ExtraSamples = 2` (unassociated alpha). Palette frames write a 16-bit
+  RGB `ColorMap` built from palette entries shifted left by 8.
+- **EXIF:** Unless `skipExif` is true and the frame has EXIF, its
+  `exifData.imageIfd` is cloned into the page IFD. Stale layout/codec tags
+  from the source EXIF are removed before writing: `TileWidth`, `TileLength`,
+  `TileOffsets`, `TileByteCounts`, `SubfileType`, `OldSubfileType`,
+  `PageNumber`, `ExtraSamples`, `ColorMap`, `Predictor`, `FillOrder`,
+  `T4Options`, `T6Options`, `YCbCrCoefficients`, `YCbCrSubSampling`,
+  `YCbCrPositioning`, `JPEGProc`, `JPEGInterchangeFormat`,
+  `JPEGInterchangeFormatLength`, SubIFDs (`0x014a`) and `JPEGTables`
+  (`0x015b`). The source `image.exifData` is not mutated.
+- `supportsAnimation` is `false`: the output is a multi-page document, not an
+  animation timeline. See [[EXIF Metadata|EXIF]] for the multi-IFD offset
+  handling used by pages.
 
 ---
 
 ## Usage Example: Multi-Page TIFF
 
 ```typescript
-import { TiffDecoder, TiffCompression } from 'image-in-browser';
+import { TiffDecoder, TiffCompression, encodeTiff, decodeTiff } from 'image-in-browser';
 
 const decoder = new TiffDecoder();
 const info = decoder.startDecode(bytes);
@@ -349,6 +430,11 @@ if (info) {
     );
   }
 }
+
+// Encoding: every frame becomes a page, or only the first with singleFrame.
+const multiPageBytes = encodeTiff({ image: multiPageImage });
+const decodedPages = decodeTiff({ data: multiPageBytes }); // frames hold all pages
+const singlePageBytes = encodeTiff({ image: multiPageImage, singleFrame: true });
 ```
 
 ## Related Pages

@@ -21,11 +21,11 @@ class PngDecoder implements Decoder {
 ```
 
 - `maxPixels` defaults to `defaultMaxPixels` and is checked before allocation.
-- `decode`/`decodeFrame` return `undefined` if the decompressed pixel data ends
-  before the last row, or a row has an unknown filter type. The internal
-  `InvalidPngData` error marks those cases; other malformed data throws
-  `LibError`. See [[Decoding Limits & Errors|Decoding-Limits]] for the full
-  contract.
+- `decode`/`decodeFrame` return `undefined` if inflation fails, the decompressed
+  pixel data ends before the last row, or a row has an unknown filter type. The
+  internal `InvalidPngData` error marks the last two cases; other malformed data
+  throws `LibError`. See [[Decoding Limits & Errors|Decoding-Limits]] for the
+  full contract.
 
 ---
 
@@ -123,7 +123,7 @@ enum PngFilterType {
 | `average` | `Filt(x) = Orig(x) - floor((Orig(x-bpp) + Prior(x)) / 2)` | Smooth areas |
 | `paeth` | Paeth predictor: chooses nearest of left, above, or upper-left | General purpose, usually best |
 
-The Paeth predictor is the default for encoding and typically yields the best compression.
+The Paeth predictor is the default for non-palette images and typically yields the best compression; palette images are always encoded with filter `none`.
 
 ```typescript
 import { PngEncoder, PngFilterType } from 'image-in-browser';
@@ -282,10 +282,18 @@ row declares an unknown filter type. `PngDecoder` catches it and returns
 ## Full APNG Decoding Example
 
 ```typescript
-import { PngDecoder, PngBlendMode, PngDisposeMode } from 'image-in-browser';
+import {
+  PngDecoder,
+  PngBlendMode,
+  PngDisposeMode,
+  PngColorType,
+} from 'image-in-browser';
 
 const decoder = new PngDecoder();
 const info = decoder.startDecode(bytes);
+if (!info) {
+  throw new Error('Invalid PNG');
+}
 
 console.log(`PNG: ${info.width}x${info.height}`);
 console.log(`Color type: ${PngColorType[info.colorType ?? 0]}`);

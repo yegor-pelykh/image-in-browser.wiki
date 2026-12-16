@@ -65,7 +65,8 @@ This applies to:
   (see [[MemoryImage|MemoryImage]])
 - `Transform.copyResize`, `resize`, `copyRotate`, `copyRectify`,
   `copyResizeCropSquare` and the downscale fast paths
-- filters that resample through those transforms
+- filters that resample directly via `MemoryImage.getPixelInterpolate`
+  (`bulgeDistortion`, `stretchDistortion`)
 
 Alpha weighting is always on; there is no option to disable it.
 
@@ -144,8 +145,9 @@ Draw.compositeImage({
 });
 ```
 
-The flat `fill`/`fillRect` operations do not blend colors and have no
-`linearBlend` option. `maskFlood` does not draw at all.
+The flat `fill`/`fillRect` operations have no blend mode and no `linearBlend`
+option (`fillRect` still has its own `alphaBlend` flag). `maskFlood` does not
+draw at all.
 
 ---
 

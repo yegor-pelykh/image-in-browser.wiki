@@ -132,10 +132,10 @@ ever throws a library error.
 
 | Situation | Result |
 |-----------|--------|
-| Not the expected format | `isValidFile` returns `false`; `startDecode` returns `undefined` |
+| Not the expected format | Usually `isValidFile` returns `false` and `startDecode` returns `undefined`; exception: an all-zero buffer is accepted by `IcoDecoder` as an empty ICO (`IcoType.invalid` is not rejected) |
 | Oversized dimensions | `LibError` before allocation |
-| Malformed headers/structure | `LibError` |
-| Corrupt or truncated PNG pixel rows, unknown PNG filter | `PngDecoder.decode` returns `undefined` |
+| Malformed headers/structure | `undefined` or `LibError` depending on the decoder and validation (invalid PNG/TGA/JPEG headers return `undefined`; malformed chunk CRCs and similar errors throw `LibError`) |
+| Corrupt or truncated PNG pixel rows, unknown PNG filter, or failed inflation | `PngDecoder.decode` returns `undefined` |
 | Malformed JPEG EXIF in `decodeJpgExif` | `undefined` |
 | Failed `injectJpgExif` | `undefined` |
 | Encoding an empty image | `LibError` |
@@ -158,14 +158,17 @@ try {
 
 Other bounded parsers:
 
-- **EXIF** ([[EXIF Metadata|EXIF]]) reads at most 64 IFDs, visits each IFD
-  offset once (so offset loops stop), and caps the total tag value bytes.
+- **EXIF** ([[EXIF Metadata|EXIF]]) follows at most 64 top-level IFDs in the
+  main chain (and their `exif`/`gps`/`interop` sub-IFDs), visits each top-level
+  IFD offset once so offset loops stop, and caps total tag value bytes at
+  16 MB.
 - **PSD** ([[PSD Format Internals|PSD-Format]]) validates its signature,
   version, channel count (1-56), depth and dimensions, rejects data too small
   for its declared planes, and applies the pixel budget to layers.
-- **TIFF** ([[TIFF Internals|TIFF-Internals]]) bounds deflate output by the
-  expected tile size, and decodes JPEG-compressed tiles with `maxPixels` set to
-  the tile size.
+- **TIFF** ([[TIFF Internals|TIFF-Internals]]) bounds deflate, PackBits and
+  subsampled-YCbCr output by the expected tile/strip size, decodes
+  JPEG-compressed tiles with `maxPixels` set to the tile size, reads at most
+  1024 IFDs, and visits each IFD offset once.
 
 ---
 

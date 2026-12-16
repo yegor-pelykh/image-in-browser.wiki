@@ -31,7 +31,7 @@ enum Channel {
 **Usage:**
 
 ```typescript
-import { Channel, ColorUint8 } from 'image-in-browser';
+import { Channel, ColorUint8, Filter } from 'image-in-browser';
 
 const color = ColorUint8.rgba(255, 128, 64, 200);
 const r = color.getChannel(Channel.red);                     // 255
@@ -39,7 +39,7 @@ const l = color.getChannel(Channel.luminance);               // computed
 color.setChannel(Channel.alpha, 128);
 
 // Used as mask channel in filters
-gaussianBlur({ image, radius: 5, maskChannel: Channel.alpha });
+Filter.gaussianBlur({ image, radius: 5, maskChannel: Channel.alpha });
 ```
 
 ---
@@ -127,7 +127,7 @@ import { Format, MemoryImage } from 'image-in-browser';
 const ldr = new MemoryImage({ width: 100, height: 100, format: Format.uint8 });
 const hdr = ldr.convert({ format: Format.float32 });
 
-if (image.format === Format.float64) {
+if (hdr.format === Format.float64) {
   console.log('64-bit HDR image detected');
 }
 ```
@@ -377,9 +377,10 @@ enum TrimSide {
 **Usage:**
 
 ```typescript
-import { Transform, TrimSide } from 'image-in-browser';
+import { Transform, TrimSide, TrimMode } from 'image-in-browser';
 
-Transform.trim({ image }); // Trim all transparent edges
+// trim returns a new image; the default mode is topLeftColor
+Transform.trim({ image, mode: TrimMode.transparent }); // Trim transparent edges
 Transform.trim({ image, sides: TrimSide.left | TrimSide.right }); // Trim only sides
 ```
 
@@ -404,7 +405,7 @@ enum ContrastMode {
 | Value | Description |
 |-------|-------------|
 | `proportional` | Scales pixel values linearly around 50% gray |
-| `scurve` | Applies an S-curve (sigmoid) for more natural-looking contrast |
+| `scurve` | Applies a tangent-based S-curve (`tan`) for contrast |
 
 **Usage:**
 
@@ -497,7 +498,7 @@ order. The Bayer kernels ignore the scan order.
 ```typescript
 enum HistogramEqualizeMode {
   grayscale = 0,    // Equalize based on luminance only
-  color = 1,        // Equalize each RGB channel independently
+  color = 1,        // Equalize lightness via HSL, preserving hue and saturation
 }
 ```
 
@@ -787,13 +788,16 @@ enum PngFilterType {
 ```typescript
 enum PnmFormat {
   invalid = 0,
-  pbm = 1,      // PBM bitmap (P1 ASCII or P4 binary)
+  pbm = 1,      // PBM bitmap (P1 ASCII; binary P4 is not supported)
   pgm2 = 2,     // PGM ASCII (P2)
   pgm5 = 3,     // PGM binary (P5)
   ppm3 = 4,     // PPM ASCII (P3)
   ppm6 = 5,     // PPM binary (P6)
 }
 ```
+
+`PnmDecoder` recognizes P1/P2/P3/P5/P6. Binary P5/P6 reads 16-bit big-endian
+samples when `maxval > 255`. P4 is not recognized.
 
 ---
 
@@ -851,12 +855,12 @@ enum PsdColorMode {
 }
 ```
 
-`PsdDecoder` renders `rgb`, `grayscale` and `cmyk`, always producing an
+`PsdDecoder` renders `rgb`, `grayscale`, `cmyk` and `lab`, always producing an
 8-bit/channel image (16-bit input is truncated to its high byte). `bitmap`,
 `indexed` and `duoTone` are rejected. The enum's numbering does not match the
 PSD spec: the spec uses 7 = multichannel, 8 = duotone and 9 = Lab, while the
 library uses 5/6/7. Standard Lab files (mode 9) are therefore rejected, and
-mode 7 is interpreted as Lab.
+the spec's multichannel mode 7 is interpreted as Lab.
 
 ### `PsdFlag`
 
@@ -961,9 +965,14 @@ enum TiffCompression {
 }
 ```
 
-The decoder implements `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`,
-`oldJpeg`, `jpeg`, `zip`/`deflate` and `packBits`. The other values are listed
-for metadata but are not decoded.
+The decoder implements `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`
+(including pre-libtiff-5 compatibility streams), `oldJpeg` (including strips
+split across scans), `jpeg`, `zip`/`deflate` and `packBits` (including partial
+final strips). The other values are listed for metadata but are not decoded.
+See [[TIFF Internals|TIFF-Internals]] for details.
+
+The encoder always writes `Compression = none` in strips (one page per frame,
+or only the first with `singleFrame: true`).
 
 ### `TiffFormat`
 

@@ -36,11 +36,11 @@ enum ImageFormat {
 | **CUR** | No | Yes | No | Full 32-bit | 32 bpp |
 | **JPEG** | Yes | Yes | No | No | 8-bit |
 | **PNG** | Yes | Yes | Yes (APNG) | 8/16-bit | 16-bit/channel |
-| **PNM** | Yes | No | No | No | 16-bit ASCII; 8-bit binary |
+| **PNM** | Yes | No | No | No | 16-bit (ASCII and binary P5/P6) |
 | **PSD** | Yes | No | No | RGB/RGBA alpha | 8-bit/channel |
 | **PVR** | Yes | Yes | No | Per format | Varies |
 | **TGA** | Yes | Yes | No | 1-bit (16 bpp), 8-bit (32 bpp) | 32 bpp |
-| **TIFF** | Yes | Yes | Multi-page decode | Full alpha | 64-bit/channel (float); 32-bit int/uint |
+| **TIFF** | Yes | Yes | Multi-page (decode + encode) | Full alpha | 64-bit/channel (float); 32-bit int/uint |
 | **WebP** | Yes | Yes (lossless + lossy) | Yes | 8-bit | 8-bit |
 
 ---
@@ -69,7 +69,8 @@ enum ImageFormat {
 |--------|------------|
 | BMP | `.bmp` |
 | GIF | `.gif` |
-| ICO | `.ico`, `.cur` |
+| ICO | `.ico` |
+| CUR | `.cur` (encode-only) |
 | JPEG | `.jpg`, `.jpeg` |
 | PNG | `.png` |
 | PNM | `.pnm`, `.pbm`, `.pgm`, `.ppm` |
@@ -80,9 +81,9 @@ enum ImageFormat {
 | WebP | `.webp` |
 
 > [!NOTE]
-> `.cur` resolves to the ICO codecs: `findEncoderForNamedImage` returns
-> `CurEncoder`, while `findDecoderForNamedImage` returns `IcoDecoder`, which
-> rejects CUR containers (CUR decoding is not supported).
+> `.cur` is recognized only by `findEncoderForNamedImage`, which returns
+> `CurEncoder`. `findDecoderForNamedImage` returns `undefined` for `.cur`;
+> CUR decoding is unsupported, and `IcoInfo.read` rejects `IcoType.cur`.
 
 ---
 
@@ -90,7 +91,7 @@ enum ImageFormat {
 
 ### BMP (Windows Bitmap)
 
-**Decoder:** `BmpDecoder` / `DibDecoder`
+**Decoder:** `BmpDecoder` (embedded DIB payloads in ICO files use the internal `DibDecoder` helper)
 **Encoder:** `BmpEncoder`
 **Compression modes (enum):** `none`, `rle8`, `rle4`, `bitfields`, `jpeg`, `png`, `alphaBitfields`, `cmyk`, `cmykRle8`, `cmykRle4`
 
@@ -99,7 +100,7 @@ enum ImageFormat {
 - Decodes uncompressed data and bitfields (16-bit masks and 32-bit `bitfields`); RLE4/RLE8, embedded JPEG/PNG (BI_JPEG, BI_PNG), CMYK compression and 32-bit `alphaBitfields` are not decoded
 - The compression field is not validated on the 1/4/8/16/24-bpp paths: unsupported compression is read as uncompressed and produces incorrect pixels rather than an error
 - Bitfield masks (`BmpInfo.redMask`, `greenMask`, `blueMask`, `alphaMask`) for 16/32 bpp
-- Encoder produces uncompressed indexed (1/4/8 bpp), 24-bit RGB and 32-bit RGBA BMPs; 24/32-bit output uses bitfields, and alpha is kept only in 32-bit output
+- Encoder produces uncompressed indexed (1/2/4/8 bpp), 16-bit bitfields (4 bits per channel), 24-bit RGB (`BI_RGB`) and 32-bit RGBA (bitfields) BMPs. 24-bit output does not use bitfields, row padding is zero-filled, and 32-bit output preserves alpha; 8-bit grayscale images are written as indexed BMPs with a grayscale palette
 
 ### GIF
 
@@ -113,6 +114,7 @@ enum ImageFormat {
 - Interlaced GIF decoding
 - `GifColorMap` provides `getColor`/`setColor`/`findColor` palette operations
 - `GifImageDesc` provides per-frame `x`, `y`, `width`, `height`, `interlaced`, `duration`, `disposal`, `transparent`
+- Encoder: frames without a palette are converted to 8-bit before quantization when needed (non-`uint8`/HDR input is accepted); `ditherStrength` affects Bayer kernels only, and `ditherSerpentine` selects the fallback scan order
 
 ### ICO (Windows Icon / Cursor)
 
@@ -138,7 +140,9 @@ enum ImageFormat {
 - 4:4:4, 4:2:2, 4:2:0 chroma subsampling
 - YCbCr, RGB, CMYK, and grayscale color spaces
 - 8-bit sample precision; 12-bit (extended) frames are parsed but output as 8-bit data
+- Progressive AC refinement handles correction bits for negative coefficients like baseline decoding
 - Scaled decoding at 1/2, 1/4 or 1/8 size via `decodeJpg({ scale })` or `JpegDecoder`
+- Encoder accepts grayscale, grayscale+alpha, RGB, RGBA and palette images in any pixel format; it always writes a 3-component 8-bit YCbCr JPEG, flattening alpha over `image.backgroundColor` (default white)
 - ICC profile reading and writing (APP2 segments; see [[ICC Profiles|ICC-Profiles]])
 - EXIF extraction via `JpegUtils.decodeExif` (see [[EXIF Metadata|EXIF]])
 - EXIF injection via `JpegUtils.injectExif`
@@ -154,7 +158,7 @@ enum ImageFormat {
 - All PNG color types: grayscale, RGB, indexed, grayscale+alpha, RGBA
 - Bit depths 1, 2, 4, 8, 16
 - Interlaced (Adam7) decoding
-- Full APNG (animated PNG) support with frame blending and disposal
+- Full APNG (animated PNG) support with frame blending and disposal: the decoder reads `acTL` repeat into `PngInfo.repeat` (but does not copy it to decoded `MemoryImage.loopCount`), and supports 3 disposal and 2 blend modes. The encoder writes `image.loopCount` and always writes dispose=background (1), blend=source (0)
 - tEXt metadata text chunks
 - ICC profile embedding (iCCP chunk; see [[ICC Profiles|ICC-Profiles]])
 - CICP color data (cICP chunk) for HDR/wide-gamut
@@ -167,8 +171,9 @@ enum ImageFormat {
 **Decoder:** `PnmDecoder`
 **Formats:** `PnmFormat.pbm` (bitmap), `pgm2` (PGM ASCII), `pgm5` (PGM binary), `ppm3` (PPM ASCII), `ppm6` (PPM binary)
 
-- PBM (P1/P4), PGM (P2/P5), PPM (P3/P6) variants
-- ASCII and binary PNM reading; 16-bit samples work for ASCII P2/P3, while binary P5/P6 read 8-bit samples
+- PBM P1, PGM (P2/P5) and PPM (P3/P6) variants; binary PBM (P4) is not recognized
+- ASCII P2/P3 parse decimal samples; binary P5/P6 read 8-bit samples for `maxval <= 255` and big-endian 16-bit samples for `maxval > 255`
+- Output format is selected from `maxval` (`Format.uint1` through `Format.uint16`)
 - No encoder for PNM
 
 ### PSD (Adobe Photoshop)
@@ -177,12 +182,12 @@ enum ImageFormat {
 **Key classes:** `PsdImage`, `PsdLayer`, `PsdChannel`, `PsdMask`, `PsdBlendingRanges`, layer effects
 
 - Parses the PSD header, layers, channels, masks, blend modes, image resources and layer effects
-- Color modes: `rgb`, `grayscale` and `cmyk`; `bitmap`, `indexed` and `duoTone` are rejected. The exported `PsdColorMode` numbering does not match the PSD spec (`5/6/7` instead of `7/8/9`), so standard Lab files (mode 9) are rejected and mode 7 is read as Lab
+- Color modes: `rgb`, `grayscale`, `cmyk` and `lab` are rendered; `bitmap`, `indexed` and `duoTone` are rejected. The exported `PsdColorMode` numbering does not match the PSD spec (`5/6/7` instead of `7/8/9`), so standard Lab files (mode 9) are rejected and the spec's multichannel mode 7 is treated as Lab
 - Input bit depths: 8 and 16 bpp; output is always 8-bit/channel, so 16-bit samples are truncated to their high byte. 16-bit RLE data is not decoded correctly
 - Alpha: RGB/RGBA alpha channels decode; grayscale+alpha and CMYK+alpha merged images are not decoded correctly
 - Decoding returns the stored merged composite; layer blending, masks and effects are parsed but not applied
 - Image resource blocks (8BIM)
-- 27 Photoshop blend mode FourCC codes
+- 28 Photoshop blend mode FourCC codes
 - `PsdDecoder(maxPixels)` limits the image and every layer (see
   [[Decoding Limits & Errors|Decoding-Limits]]); malformed data claiming more
   than its bytes can hold is rejected
@@ -222,14 +227,16 @@ enum ImageFormat {
 **Encoder:** `TiffEncoder`
 **Compression:** `none`, `ccittRle`, `ccittFax3`, `ccittFax4`, `lzw`, `oldJpeg`, `jpeg`, `zip`/`deflate`, `packBits` (the `TiffCompression` enum also lists codes that are not decoded)
 
-- Multi-page/multi-frame TIFF decoding; the encoder writes a single uncompressed page
+- Multi-page/multi-frame TIFF decoding; the encoder writes one uncompressed page per frame (every frame by default, or the first with `singleFrame: true`). Multi-page output marks each IFD with `SubfileType = 2` and `PageNumber = [index, total]`
 - Both big-endian (MM) and little-endian (II) byte order
 - Tiled and stripped image organization
-- Photometric types: grayscale (white/black is zero), RGB, palette, transparency mask, CMYK and JPEG-compressed YCbCr; non-JPEG YCbCr is read as raw samples without YCbCr-to-RGB conversion or chroma upsampling. Other 8-bit-aligned types are read as generic samples
+- Photometric types: grayscale (white/black is zero), RGB, palette, transparency mask, CMYK and YCbCr; 8-bit 3-sample YCbCr with 1/2/4 horizontal and vertical subsampling and `none`/LZW/PackBits/Deflate/ZIP compression is upsampled and converted to RGB using `ReferenceBlackWhite` and `YCbCrCoefficients` (Rec. 601 defaults). JPEG and old-style JPEG YCbCr is decoded by the JPEG decoder; other YCbCr combinations are read as raw/generic samples. Other 8-bit-aligned types are read as generic samples
 - Sample formats: unsigned integer, signed integer, float (up to 64 bits)
-- CCITT Group 3 (1D/2D) and Group 4 fax decompression
-- LZW decompression
-- `ExtraSamples` is parsed but not applied; alpha values are used as stored, with no associated-alpha unpremultiplication
+- CCITT Group 3 (1D/2D, including alternating 1D/2D lines) and Group 4 fax decompression
+- LZW decompression, including pre-libtiff-5 LSB-first bit packing and code-width change points
+- PackBits decompression handles partial final strips; old-style JPEG strips whose scan is split across strips are joined into one JPEG stream with restart markers when needed
+- `ExtraSamples` is parsed but not applied during decoding; alpha values are used as stored, with no associated-alpha unpremultiplication. The encoder writes `ExtraSamples = 2` (unassociated alpha) for 2/4-channel non-palette frames
+- Encoder: uncompressed strips, 16-bit palette `ColorMap`, HDR converted to 8-bit, copied source EXIF layout/codec tags stripped so the written strip layout is consistent
 - 16-bit per sample color maps
 
 → See [[TIFF Internals|TIFF-Internals]] for codec internals.
@@ -255,16 +262,16 @@ enum ImageFormat {
 
 | Format | Compression Methods | Notes |
 |--------|---------------------|-------|
-| BMP | None, Bitfields | RLE4/RLE8 and embedded JPEG/PNG are read as uncompressed (not rejected); 32-bit `alphaBitfields` and CMYK modes are unsupported; encoder: uncompressed only |
-| GIF | LZW | Palette-based, 256 colors max per frame |
+| BMP | None, Bitfields | RLE4/RLE8 and embedded JPEG/PNG are read as uncompressed (not rejected); 32-bit `alphaBitfields` and CMYK modes are unsupported; encoder: uncompressed, 24-bit uses `BI_RGB`, 16/32-bit use bitfields |
+| GIF | LZW | Palette-based, 256 colors max per frame; encoder converts non-uint8 frames before quantizing |
 | ICO | BMP or PNG payload | `encodeImages` for multi-resolution |
-| JPEG | DCT + Huffman | Quality 0-100, chroma 4:4:4 or 4:2:0 |
+| JPEG | DCT + Huffman | Quality 1-100 (clamped), chroma 4:4:4 or 4:2:0; encoder flattens alpha and writes 3-component YCbCr |
 | PNG | Deflate (zlib) | Level 0-9, 5 filter types |
-| PNM | None (raw) or ASCII | Read-only |
+| PNM | None (raw) or ASCII | Read-only; binary P5/P6 supports 8-bit and 16-bit big-endian samples |
 | PSD | None or PackBits RLE | Read-only |
 | PVR | PVRTC 4bpp, uncompressed PVR2 | PVRTC 2bpp, ETC and DXT are not decoded |
 | TGA | None or RLE | Encoder: uncompressed 24/32-bit only |
-| TIFF | None, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP, PackBits | Encoder: uncompressed single page |
+| TIFF | None, CCITT RLE/Fax3/Fax4, LZW, old JPEG/JPEG, Deflate/ZIP, PackBits | Encoder: uncompressed multi-page (frames as pages; `singleFrame` for one page) |
 | WebP | VP8 (lossy), VP8L (lossless) | Encoder: both, lossless by default |
 
 ---
@@ -274,9 +281,9 @@ enum ImageFormat {
 | Format | Container Mechanism | Frame Disposal | Frame Blend | Loop Count |
 |--------|---------------------|----------------|-------------|------------|
 | GIF | Image blocks + Graphic Control Extension | Yes (4 modes) | Overwrite only | Yes |
-| PNG (APNG) | acTL + fcTL + fdAT chunks | Yes (3 modes) | Yes (source/over) | Yes (repeat) |
+| PNG (APNG) | acTL + fcTL + fdAT chunks | Yes (3 modes decoded; encoder writes background) | Yes (source/over decoded; encoder writes source) | Encoder uses `image.loopCount`; decoder exposes `PngInfo.repeat` only |
 | WebP | ANIM + ANMF chunks | Yes | Yes | Yes (loopCount) |
-| TIFF | Multiple IFDs (pages) | N/A (pages) | N/A | N/A |
+| TIFF | Multiple IFDs (pages), decode and encode | N/A (pages) | N/A | N/A |
 
 ---
 
@@ -284,8 +291,9 @@ enum ImageFormat {
 
 Every decoder checks dimensions before allocating pixels. The default limit is
 `defaultMaxPixels` (`1 << 28`, i.e. 16384 x 16384); change it with
-`setDefaultMaxPixels`, or pass `maxPixels` to a decoder constructor. Animated
-frames share the budget (`PixelBudget`). A value `<= 0` disables the limit.
+`setDefaultMaxPixels`, or pass `maxPixels` to most decoder constructors (or set
+it as a property on `GifDecoder`/`WebPDecoder`). Animated frames share the
+budget (`PixelBudget`). A value `<= 0` disables the limit.
 JPEG can additionally be decoded at 1/2, 1/4 or 1/8 scale.
 
 ```typescript
@@ -308,6 +316,7 @@ import {
 
 // Auto-detect and decode
 const image = decodeImage({ data: fileBytes });
+if (!image) throw new Error('Decode failed');
 
 // Convert between formats in two steps
 const pngBytes = encodeImageByMimeType({ image, mimeType: 'image/png' });

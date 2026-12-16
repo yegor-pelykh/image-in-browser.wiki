@@ -53,6 +53,7 @@ Builds an octree (8-way tree) by recursively subdividing the RGB color cube. Lea
 import { OctreeQuantizer, decodePng } from 'image-in-browser';
 
 const image = decodePng({ data: pngBytes });
+if (!image) throw new Error('Decode failed');
 const quantizer = new OctreeQuantizer(image, 256);
 const palette = quantizer.palette;
 
@@ -77,21 +78,22 @@ class NeuralQuantizer implements Quantizer {
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `image` | `MemoryImage` | **required** | Image to analyze |
-| `numberOfColors` | `number` | `256` | Target palette size |
-| `samplingFactor` | `number` | `10` | Pixel sampling rate (higher = faster but less accurate) |
+| `numberOfColors` | `number` | `256` | Target palette size (clamped to a minimum of 4 colors) |
+| `samplingFactor` | `number` | `10` | Sampling factor (higher = faster/coarser); training visits `floor(width * height / samplingFactor)` samples |
+
+The generated `palette` is an 8-bit RGB `PaletteUint8`. `numColors` reports the
+trained network size, and `addImage(image)` adds another image to the training
+and rebuilds the palette and lookup structures.
 
 ### Algorithm
 
-Trains a self-organizing neural network on the image's color distribution. The network's weights converge to a set of representative colors. The `samplingFactor` controls how many pixels are used for training:
-
-- `1`: every pixel is used (slowest, most accurate)
-- `10`: every 10th pixel (default, balanced)
-- `30`: every 30th pixel (fast, less accurate for small images)
+Trains a self-organizing neural network on the image's color distribution. The network's weights converge to a set of representative colors. The palette lookup uses the same internal channel ordering as the generated palette, so returned color indices match `palette` entries. The `samplingFactor` divides the number of training samples: `floor(width * height / samplingFactor)` pixels are visited, spaced with a prime stride (`499`, `491`, `487` or `503`) rather than every Nth pixel. Images smaller than 1509 pixels use a stride of 1. Higher values are faster but less accurate; the default is `10`.
 
 ```typescript
 import { NeuralQuantizer, decodeJpg } from 'image-in-browser';
 
 const image = decodeJpg({ data: jpgBytes });
+if (!image) throw new Error('Decode failed');
 const quantizer = new NeuralQuantizer(image, 256, 10);
 
 // Get palette index for a specific color
@@ -127,6 +129,7 @@ created before the image exists (as `Filter.quantize` does).
 import { BinaryQuantizer, decodePng } from 'image-in-browser';
 
 const image = decodePng({ data: pngBytes });
+if (!image) throw new Error('Decode failed');
 const quantizer = new BinaryQuantizer(0.5);
 const bwImage = quantizer.getIndexImage(image);
 // bwImage now has a 2-color palette (black and white)
@@ -148,7 +151,7 @@ enum QuantizerType {
 
 ## Using Quantizers with Encoding
 
-Quantizers are used automatically by encoders that require palette reduction (GIF, indexed PNG, BMP with palette).
+GIF encoding uses quantizers (`NeuralQuantizer`, `OctreeQuantizer` or `BinaryQuantizer`) and dithering for non-paletted frames. PNG uses a `NeuralQuantizer` only for animated images that already have a palette, to build a shared palette across frames; BMP encoding does not use quantizers.
 
 ```typescript
 import { encodeGif, DitherKernel } from 'image-in-browser';
@@ -191,18 +194,20 @@ const indexed = Filter.quantize({
 
 ```typescript
 class OctreeNode {
-  r: number;
-  g: number;
-  b: number;
-  readonly pixels: number;
-  readonly childCount: number;
-  readonly children: OctreeNode[];
-  readonly redIndex: number;
-  readonly greenIndex: number;
-  readonly blueIndex: number;
-  readonly paletteIndex: number;
+  constructor(childIndex: number, depth: number, parent?: OctreeNode);
 
-  addColor(r: number, g: number, b: number, level: number, parent: OctreeNode): OctreeNode;
+  r: number;                 // sum of red values (get/set)
+  g: number;                 // sum of green values (get/set)
+  b: number;                 // sum of blue values (get/set)
+  count: number;             // number of colors (get/set)
+  heapIndex: number;         // get/set
+  paletteIndex: number;      // get/set
+  childCount: number;        // get/set
+  flags: number;             // get/set
+  readonly childIndex: number;
+  readonly children: Array<OctreeNode | undefined>;
+  readonly depth: number;
+  readonly parent: OctreeNode | undefined;
 }
 ```
 
@@ -225,8 +230,8 @@ Min-heap used by `OctreeQuantizer` for merging least-populated nodes.
 
 ### `ImageUtils` (Abstract Class)
 
-Geometry helpers (`circleTest`, `clipLine`) used by drawing and quantizers. It is
-exported; see [[Common Utilities|Common-Utilities]].
+Geometry helpers (`circleTest`, `clipLine`) used by drawing and transforms. It
+is exported; see [[Common Utilities|Common-Utilities]].
 
 ## Related Pages
 

@@ -3,10 +3,11 @@
 The EXIF module provides full read/write support for EXIF metadata, including GPS, thumbnail, interop, and custom IFD directories. It supports JPEG EXIF injection/extraction, and the JPEG, TIFF and WebP decoders attach decoded EXIF data to `MemoryImage.exifData`.
 
 > [!NOTE]
-> Parsing is bounded against hostile input: at most 64 IFDs are read, each IFD
-> is visited once (looped offset chains stop), and total tag value data is
-> capped. Use `decodeJpgExif`, which returns `undefined` for malformed JPEG
-> EXIF instead of throwing.
+> Parsing is bounded against hostile input: at most 64 top-level IFDs are
+> followed in the main chain (each is visited once, so looped offset chains
+> stop), each may also carry `exif`/`gps`/`interop` sub-IFDs, and total tag
+> value data is capped at 16 MB. Use `decodeJpgExif`, which returns `undefined`
+> for malformed JPEG EXIF instead of throwing.
 
 ICC color profiles are separate from EXIF; see [[ICC Profiles|ICC-Profiles]].
 
@@ -26,7 +27,7 @@ class ExifData extends IfdContainer {
   readonly interopIfd: IfdDirectory;
   readonly dataSize: number;
   
-  constructor();
+  constructor(directories?: Map<string, IfdDirectory>); // inherited from IfdContainer
   static from(other: ExifData): ExifData;
   static fromInputBuffer(input: InputBuffer<Uint8Array>): ExifData;
   
@@ -50,21 +51,25 @@ class ExifData extends IfdContainer {
 | `exifIfd` | `IfdDirectory` | EXIF-specific IFD directory |
 | `gpsIfd` | `IfdDirectory` | GPS data IFD directory |
 | `interopIfd` | `IfdDirectory` | Interoperability IFD directory |
-| `dataSize` | `number` | Total byte size of EXIF data |
+| `dataSize` | `number` | Size in bytes of the TIFF header plus the `ifd0` directory (including its sub-IFDs); excludes other top-level directories and thumbnail bytes |
 
 ### Methods
 
 #### `hasTag(tag: number): boolean`
 
-Checks if a tag exists in any IFD directory.
+Checks if a tag exists in any top-level directory (`ifd0`, `ifd1`, ...); nested
+`exif`/`gps`/`interop` sub-IFDs are not searched.
 
 #### `getTag(tag: number): IfdValue | undefined`
 
-Returns the value of a tag. Searches across all IFD directories.
+Returns the value of a tag. Searches only the top-level directories in the
+`ExifData` container (`ifd0`, `ifd1`, ...), not the nested
+`exif`/`gps`/`interop` sub-IFDs.
 
 #### `getTagName(tag: number): string`
 
-Returns the human-readable name for a tag ID.
+Returns the name from `ExifImageTags`, or `'<unknown>'` for tags not in that
+map (including GPS/interop tag IDs).
 
 #### `read(block: InputBuffer<Uint8Array>): boolean`
 
@@ -72,7 +77,12 @@ Parses EXIF data from a binary input buffer.
 
 #### `write(out: OutputBuffer): void`
 
-Writes EXIF data to a binary output buffer.
+Writes EXIF data to a binary output buffer as a big-endian TIFF structure.
+Nested sub-IFD offsets (`exif`, `gps`, `interop`) are tracked per parent
+directory rather than globally, so multiple image directories (for example
+the `ifd0`, `ifd1`, ... pages written by `TiffEncoder`) can each carry their
+own sub-IFDs without their offsets colliding. The output big-endian flag is
+restored after writing.
 
 #### `clone(): ExifData`
 
@@ -90,18 +100,20 @@ import { decodeJpg, decodeJpgExif } from 'image-in-browser';
 // Decode just the EXIF (faster than decoding the whole image)
 const exif = decodeJpgExif({ data: jpgBytes });
 if (exif) {
-  // Check for specific tags
+  // Convenience accessors decode ASCII tags to strings
+  console.log(`Camera: ${exif.imageIfd.make ?? 'Unknown'} ${exif.imageIfd.model ?? 'Unknown'}`);
+
+  // Or read an IfdValue directly; ASCII values use toString()
   const make = exif.imageIfd.get(0x010f);  // Make tag
   const model = exif.imageIfd.get(0x0110); // Model tag
-  
   if (make && model) {
-    console.log(`Camera: ${make.toInt()} ${model.toInt()}`);
+    console.log(`Camera: ${make.toString()} ${model.toString()}`);
   }
 }
 
 // Full decode with EXIF
 const image = decodeJpg({ data: jpgBytes });
-if (image?.exifData) {
+if (image?.hasExif) {
   console.log(image.exifData.toString());
 }
 ```
@@ -109,14 +121,17 @@ if (image?.exifData) {
 ### Writing EXIF to a file
 
 ```typescript
-import { MemoryImage, ExifData, encodeJpg } from 'image-in-browser';
+import { MemoryImage, IfdAsciiValue, encodeJpg } from 'image-in-browser';
 
 const image = new MemoryImage({ width: 800, height: 600 });
 const exif = image.exifData;
 
-// Set EXIF tags
-const makeEntry = new ExifEntry(0x010f);  // Make
-// ... set the value
+// Set EXIF tags with the typed accessors or explicit IfdValue classes
+exif.imageIfd.make = 'My Camera';
+exif.imageIfd.model = 'Model 1';
+exif.imageIfd.orientation = 1;
+exif.exifIfd.set('DateTimeOriginal', new IfdAsciiValue('2026:12:16 12:00:00'));
+exif.gpsIfd.setGpsLocation(51.5074, -0.1278);
 
 // The EXIF will be embedded automatically during encoding
 const jpgBytes = encodeJpg({ image });
@@ -146,6 +161,22 @@ const newJpgBytes = injectJpgExif({
 const jpgBytes = encodeJpg({ image, skipExif: true });
 ```
 
+### Writing EXIF to TIFF
+
+`TiffEncoder` copies each frame's `exifData.imageIfd` into that page's IFD
+(cloned, so the source image is not modified) unless `skipExif` is true.
+Because the copied tags described the original file, the encoder removes stale
+layout and codec tags before writing its own uncompressed strip layout:
+`TileWidth`, `TileLength`, `TileOffsets`, `TileByteCounts`, `SubfileType`,
+`OldSubfileType`, `PageNumber`, `ExtraSamples`, `ColorMap`, `Predictor`,
+`FillOrder`, `T4Options`, `T6Options`, `YCbCrCoefficients`,
+`YCbCrSubSampling`, `YCbCrPositioning`, `JPEGProc`,
+`JPEGInterchangeFormat`, `JPEGInterchangeFormatLength`, SubIFDs (`0x014a`)
+and `JPEGTables` (`0x015b`). The encoder then writes its own `Compression`,
+`RowsPerStrip`, `StripOffsets`/`StripByteCounts`, `ExtraSamples` for alpha,
+`ColorMap` for palette images, and `SubfileType`/`PageNumber` for multi-page
+output.
+
 ---
 
 ## `IfdContainer`
@@ -170,7 +201,8 @@ class IfdContainer {
 }
 ```
 
-The standard directory names are `'ifd0'`, `'exif'`, `'gps'`, `'interop'`.
+Top-level directory names include `'ifd0'` (image) and `'ifd1'` (thumbnail);
+sub-IFD names stored under `imageIfd.sub` are `'exif'`, `'gps'`, and `'interop'`.
 
 ---
 
@@ -196,7 +228,6 @@ class IfdDirectory {
   setGpsLocation(latitude: number, longitude: number): void;
   copyFrom(other: IfdDirectory): void;
   clone(): IfdDirectory;
-  clear(): void;
 }
 ```
 
@@ -217,9 +248,9 @@ matching `has*` predicate and, where meaningful, a setter:
 | `imageWidth` / `imageHeight` | `number \| undefined` | 0x0100 / 0x0101 |
 | `software` | `string \| undefined` | 0x0131 |
 | `copyright` | `string \| undefined` | 0x8298 |
-| `gpsLatitudeRef` / `gpsLatitude` | `string` / `number` | GPS IFD |
-| `gpsLongitudeRef` / `gpsLongitude` | `string` / `number` | GPS IFD |
-| `gpsDate` | `string \| undefined` | GPS IFD |
+| `gpsLatitudeRef` / `gpsLatitude` | `string \| undefined` / `number \| undefined` | GPS IFD (0x0001 / 0x0002) |
+| `gpsLongitudeRef` / `gpsLongitude` | `string \| undefined` / `number \| undefined` | GPS IFD (0x0003 / 0x0004) |
+| `gpsDate` | `string \| undefined` | GPS IFD (0x001d) |
 
 ```typescript
 const exif = decodeJpgExif({ data: jpgBytes });
@@ -263,7 +294,7 @@ abstract class IfdValue {
 ```
 
 > [!NOTE]
-> `setInt` and `toInt` include an optional `_index` parameter used by array-type values (`IfdShortValue`, `IfdLongValue`, etc.) to address individual elements. Single-element values ignore the index.
+> `setInt` and `toInt` include an optional `_index` parameter used by array-type values (`IfdShortValue`, `IfdLongValue`, etc.) to address individual elements. Single-element values generally ignore the index; `IfdIfdValue` throws `LibError` if a non-zero index is passed.
 
 ### Concrete IfdValue Classes
 
@@ -367,6 +398,9 @@ const ExifTagNameToID: Map<string, number>;
 ```
 
 Pre-built maps for common EXIF tags (make, model, ISO, aperture, shutter speed, GPS coordinates, etc.).
+The TIFF tags `TileByteCounts` (long) and `ExtraSamples` (short) declare their
+value types, so `ifd.set('TileByteCounts', [...])` and
+`ifd.set('ExtraSamples', 2)` create properly typed IFD values.
 
 ```typescript
 import { ExifImageTags, ExifTagNameToID } from 'image-in-browser';
@@ -378,28 +412,31 @@ const tagInfo = ExifImageTags.get(0x010f); // ExifTag { name: "Make", type: 2, c
 
 ---
 
-## `ExifEntry` Utility
+## Setting EXIF Values
 
-For setting EXIF values:
+`IfdDirectory.set` accepts either an `IfdValue` instance or a plain value
+(number, array, `Rational`, etc.) for tags whose type is known in
+`ExifImageTags`. The typed accessors on `IfdDirectory` are the shortest path
+for common tags:
 
 ```typescript
-import {
-  ExifEntry,
-  ExifData,
-  IfdShortValue,
-  IfdAsciiValue,
-  IfdRationalValue,
-  InputBuffer,
-} from 'image-in-browser';
+import { ExifData, IfdAsciiValue, Rational } from 'image-in-browser';
 
 const exif = new ExifData();
 
-// Set camera make as ASCII
-const makeBuf = new InputBuffer({ buffer: new Uint8Array(6) });
-makeBuf.writeString('Canon');
-const makeValue = IfdValue.data(makeBuf, 6, IfdValueType.ascii);
-exif.imageIfd.set(0x010f, makeValue);
+// Set camera make as ASCII with an explicit IfdValue
+exif.imageIfd.set(0x010f, new IfdAsciiValue('Canon'));
+
+// Or use the typed accessor / tag-name form
+exif.imageIfd.make = 'Canon';
+exif.exifIfd.set('ISOSpeed', 200);
+exif.exifIfd.set('ExposureTime', new Rational(1, 125));
 ```
+
+For ASCII tags, pass an `IfdAsciiValue` or use the string accessors (`make`,
+`model`, `software`, `copyright`, etc.); the `set` signature accepts numbers,
+arrays, `Rational` values, and `IfdValue` instances (a runtime string is
+accepted for ASCII tags but is not part of the TypeScript signature).
 
 ---
 
@@ -428,17 +465,16 @@ Extracts EXIF data from a JPEG byte array without decoding the image.
 Injects EXIF data into an existing JPEG, replacing any existing EXIF. Returns the modified JPEG bytes.
 
 ```typescript
-import { JpegUtils, ExifData } from 'image-in-browser';
+import { JpegUtils, IfdAsciiValue } from 'image-in-browser';
 
 const utils = new JpegUtils();
 const exif = utils.decodeExif(jpegBytes);
 
 if (exif) {
-  // Modify copyright
-  const copyrightEntry = new ExifEntry(0x8298); // Copyright tag
-  // ... set value ...
-  exif.imageIfd.set(0x8298, copyrightEntry);
-  
+  // Modify copyright (tag 0x8298)
+  exif.imageIfd.copyright = 'Copyright 2026';
+  // or: exif.imageIfd.set(0x8298, new IfdAsciiValue('Copyright 2026'));
+
   // Inject back
   const newJpg = utils.injectExif(exif, jpegBytes);
 }

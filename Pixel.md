@@ -8,12 +8,12 @@ The `Pixel` interface extends `Color` and `Iterator<Pixel>`, enabling both color
 
 ```typescript
 interface Pixel extends Color, Iterator<Pixel> {
-  image: MemoryImageData;
+  readonly image: MemoryImageData;
   readonly isValid: boolean;
   readonly width: number;
   readonly height: number;
-  x: number;
-  y: number;
+  readonly x: number;
+  readonly y: number;
   readonly xNormalized: number;
   readonly yNormalized: number;
   setPosition(x: number, y: number): void;
@@ -29,11 +29,11 @@ interface Pixel extends Color, Iterator<Pixel> {
 | Property | Type | Description |
 |----------|------|-------------|
 | `image` | `MemoryImageData` | The image data this pixel belongs to |
-| `isValid` | `boolean` | `true` if the pixel is within image bounds |
+| `isValid` | `boolean` | `true` for in-bounds pixels, except that the current implementation also returns `false` for the last row and column (it tests `< width - 1` / `< height - 1`) |
 | `width` | `number` | Image width |
 | `height` | `number` | Image height |
-| `x` | `number` | Pixel x-coordinate (integer, get/set) |
-| `y` | `number` | Pixel y-coordinate (integer, get/set) |
+| `x` | `number` | Pixel x-coordinate (read-only; use `setPosition`) |
+| `y` | `number` | Pixel y-coordinate (read-only; use `setPosition`) |
 | `xNormalized` | `number` | x-coordinate normalized to 0.0-1.0 |
 | `yNormalized` | `number` | y-coordinate normalized to 0.0-1.0 |
 
@@ -65,7 +65,7 @@ pixel.setPositionNormalized(0.5, 0.25); // center-x, quarter-height
 
 ### `equals(other: Pixel | number[]): boolean`
 
-Compares this pixel with another pixel or an array of channel values.
+Compares channel values with an array or with another pixel of the same concrete class. A pixel from a different concrete pixel class currently returns `false`.
 
 ```typescript
 if (pixel1.equals(pixel2)) {
@@ -81,10 +81,10 @@ if (pixel1.equals(pixel2)) {
 const UndefinedPixel: PixelUndefined;
 ```
 
-A singleton sentinel pixel used when accessing coordinates outside image bounds. Always has `isValid === false`.
+A singleton sentinel pixel returned for invalid accesses such as `getPixelSafe` outside the image bounds (and when an image has no data). It always has `isValid === false` and zero color channels.
 
 ```typescript
-const pixel = image.getPixel(-1, -1);
+const pixel = image.getPixelSafe(-1, -1);
 if (!pixel.isValid) {
   console.log('Out of bounds!');
 }
@@ -123,7 +123,7 @@ luminance, not stored separately.
 ```typescript
 class PixelRangeIterator {
   constructor(
-    data: MemoryImageData,
+    pixel: Pixel,
     x: number,
     y: number,
     width: number,

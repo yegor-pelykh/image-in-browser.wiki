@@ -18,8 +18,8 @@ A 2D coordinate used throughout the library for drawing, transforms, and pixel p
 |----------|------|-------------|
 | `x` | `number` | X-coordinate |
 | `y` | `number` | Y-coordinate |
-| `xt` | `number` | Transformed x (internal, used by rotate/rectify) |
-| `yt` | `number` | Transformed y (internal, used by rotate/rectify) |
+| `xt` | `number` | Truncated x-coordinate (`Math.trunc(x)`) |
+| `yt` | `number` | Truncated y-coordinate (`Math.trunc(y)`) |
 
 | Static Method | Returns | Description |
 |---------------|---------|-------------|
@@ -56,14 +56,14 @@ Axis-aligned rectangle, defined by top-left and bottom-right corners. All proper
 
 | Constructor | |
 |---|---|
-| `new Rectangle(x1: number, y1: number, x2: number, y2: number)` | Top-left at `(x1, y1)`, bottom-right at `(x2, y2)` |
+| `new Rectangle(x1: number, y1: number, x2: number, y2: number)` | Corners are normalized from the two coordinate pairs |
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `left` | `number` | Minimum x (x1) |
-| `top` | `number` | Minimum y (y1) |
-| `right` | `number` | Maximum x (x2) |
-| `bottom` | `number` | Maximum y (y2) |
+| `left` | `number` | `min(x1, x2)` |
+| `top` | `number` | `min(y1, y2)` |
+| `right` | `number` | `max(x1, x2)` |
+| `bottom` | `number` | `max(y1, y2)` |
 | `width` | `number` | `right - left` |
 | `height` | `number` | `bottom - top` |
 | `topLeft` | `Point` | Corner at `(left, top)` |
@@ -98,7 +98,7 @@ console.log(rect2.bottomRight.y); // 300
 ```
 
 > [!TIP]
-> `Rectangle.fromXYWH()` is the preferred constructor when you have the top-left corner and dimensions. Use the `(x1,y1,x2,y2)` form when working with min/max coordinates.
+> `Rectangle.fromXYWH()` is the preferred constructor when you have the top-left corner and dimensions. Use the `(x1,y1,x2,y2)` form with opposite corners; the constructor normalizes their order.
 
 ---
 
@@ -162,13 +162,13 @@ Represents a fractional value as numerator/denominator, used in EXIF and TIFF fo
 |----------|------|-------------|
 | `numerator` | `number` | Numerator of the fraction |
 | `denominator` | `number` | Denominator of the fraction |
-| `toInt` | `number` | Truncated integer value `Math.trunc(numerator/denominator)` |
-| `toDouble` | `number` | Exact floating-point value `numerator/denominator` |
+| `toInt` | `number` | Truncated integer value `Math.trunc(numerator/denominator)`; returns `0` when the denominator is `0` |
+| `toDouble` | `number` | Floating-point value `numerator/denominator`; returns `0` when the denominator is `0` |
 
 | Instance Method | Returns | Description |
 |-----------------|---------|-------------|
 | `simplify()` | `void` | Reduces the fraction to simplest terms |
-| `equals(other: Rational)` | `boolean` | Compares two rational numbers |
+| `equals(other: Rational)` | `boolean` | Compares numerator and denominator for exact field equality; it does not reduce fractions first |
 | `toString()` | `string` | Returns `"numerator/denominator"` |
 
 **Code Example:**
@@ -183,7 +183,7 @@ console.log(shutter.toDouble); // 0.008
 // GPS coordinate: 40° 42' 51"
 const degrees = new Rational(40, 1);
 const minutes = new Rational(42, 1);
-const seconds = new Rational(5100, 100); // 51.00 / 100 = 51
+const seconds = new Rational(5100, 100); // 5100 / 100 = 51
 ```
 
 ---
@@ -229,7 +229,7 @@ Generic binary input reader built on typed arrays. Provides cursor-based sequent
 |-----------|------|----------|---------|-------------|
 | `buffer` | `T` | **Yes** | -- | The typed array to read from |
 | `offset` | `number` | No | `0` | Starting offset in the buffer |
-| `length` | `number` | No | `buffer.length` | Number of bytes to expose |
+| `length` | `number` | No | `buffer.length - offset` | Number of bytes to expose |
 | `bigEndian` | `boolean` | No | `false` | Byte order for multi-byte reads |
 
 #### Properties
@@ -238,11 +238,11 @@ Generic binary input reader built on typed arrays. Provides cursor-based sequent
 |----------|------|--------|-------------|
 | `buffer` | `T` | get/set | The underlying typed array |
 | `bigEndian` | `boolean` | get/set | Byte order: `true` = big-endian (network), `false` = little-endian |
-| `offset` | `number` | get/set | Logical start of the readable data |
-| `start` | `number` | get (readonly) | Original start offset |
-| `end` | `number` | get (readonly) | Logical end of the readable data |
-| `position` | `number` | get (readonly) | Current cursor position |
-| `length` | `number` | get (readonly) | Total length in bytes |
+| `offset` | `number` | get/set | Current read cursor offset into the underlying buffer |
+| `start` | `number` | get (readonly) | Initial start offset |
+| `end` | `number` | get (readonly) | End offset of the readable range |
+| `position` | `number` | get (readonly) | Current read position relative to `start` (`offset - start`) |
+| `length` | `number` | get (readonly) | Remaining bytes from `offset` to `end` |
 | `isEOS` | `boolean` | get (readonly) | `true` when cursor has reached the end |
 
 #### Static Methods
@@ -263,11 +263,11 @@ Generic binary input reader built on typed arrays. Provides cursor-based sequent
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `get(index: number)` | `number` | Reads a byte at `offset + index` without moving cursor |
-| `set(index, value)` | `void` | Writes a byte at `offset + index` without moving cursor |
+| `set(index, value)` | `number` | Writes a byte at `offset + index` without moving cursor and returns the written value |
 | `peek(count, offset?)` | `InputBuffer<T>` | Returns a sub-buffer view ahead of cursor without moving it |
-| `subarray(count, position?, offset?)` | `InputBuffer<T>` | Returns a sub-array of `count` bytes starting at position |
-| `indexOf(value, offset?)` | `number` | Searches for a byte value |
-| `readRange(count)` | `InputBuffer<T>` | Reads `count` bytes as a new `InputBuffer` view |
+| `subarray(count, position?, offset?)` | `InputBuffer<T>` | Returns a sub-array of `count` elements starting at position |
+| `indexOf(value, offset?)` | `number` | Searches for a value; returns offset relative to `start` or `-1` |
+| `readRange(count)` | `InputBuffer<T>` | Reads `count` bytes as a new `InputBuffer` view and advances cursor |
 
 #### Instance Methods: Sequential Reads
 
@@ -281,9 +281,9 @@ Generic binary input reader built on typed arrays. Provides cursor-based sequent
 | `readUint32()` | `number` | 4 | Reads an unsigned 32-bit integer |
 | `readInt32()` | `number` | 4 | Reads a signed 32-bit integer |
 | `readFloat32()` | `number` | 4 | Reads a 32-bit IEEE float |
-| `readFloat64()` | `number` | 8 | Reads a 64-bit IEEE float |
-| `readUint64()` | `bigint` | 8 | Reads an unsigned 64-bit integer as `BigInt` |
-| `readString(length?)` | `string` | `length` | Reads a Latin-1 string |
+| `readFloat64()` | `number` | 8 | Reads a 64-bit IEEE float (current implementation builds it from `readUint64`, whose 32-bit shifts decode most doubles incorrectly) |
+| `readUint64()` | `bigint` | 8 | Reads 8 bytes as `BigInt`; bytes are combined with 32-bit JS shifts first, so full 64-bit values are not decoded correctly |
+| `readString(length?)` | `string` | `length` or until NUL | With `length`, reads exactly `length` bytes as Latin-1; without `length`, reads a null-terminated string (consuming the terminator) and throws `LibError` at EOF without a terminator |
 | `readStringLine(length?)` | `string` | variable | Reads a line (stops at `\n`) |
 | `readStringUtf8()` | `string` | variable | Reads a UTF-8 string (stops at null byte) |
 
@@ -291,7 +291,7 @@ Generic binary input reader built on typed arrays. Provides cursor-based sequent
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `memcpy(start, length, other, offset?)` | `void` | Copies bytes into another `InputBuffer` |
+| `memcpy(start, length, other, offset?)` | `void` | Copies `length` elements from `other` into this buffer starting at `start` (`other` may be an `InputBuffer` or typed array) |
 | `memset(start, length, value)` | `void` | Fills a range with a byte value |
 | `toUint8Array(offset?, length?)` | `Uint8Array` | Converts to a `Uint8Array` |
 | `toUint32Array(offset?)` | `Uint32Array` | Converts to a `Uint32Array` |
@@ -312,7 +312,7 @@ console.log(buf.isEOS);          // true
 ```
 
 > [!TIP]
-> Set `bigEndian = true` when parsing network-format or TIFF (MM/II) data. Most image formats use big-endian. The `offset` property allows skipping file headers without creating new arrays.
+> Set `bigEndian = true` for big-endian data such as network formats, PNG/JPEG/PSD, or TIFF `MM`; TIFF `II` and formats such as BMP/GIF/TGA use little-endian (the `InputBuffer` default). The `offset` property allows skipping file headers without creating new arrays.
 
 ---
 
@@ -329,7 +329,7 @@ Binary output writer that grows its internal `Uint8Array` buffer automatically. 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `bigEndian` | `boolean` | No | `false` | Byte order for multi-byte writes |
-| `size` | `number` | No | auto-grows | Initial buffer size in bytes |
+| `size` | `number` | No | `0x2000` (8192) | Initial buffer size in bytes; grows automatically as needed |
 
 #### Properties
 
@@ -345,7 +345,7 @@ Binary output writer that grows its internal `Uint8Array` buffer automatically. 
 |--------|---------|-------------|
 | `rewind()` | `void` | Resets length to 0 (doesn't free memory) |
 | `clear()` | `void` | Resets length and releases buffer |
-| `getBytes()` | `Uint8Array` | Returns a trimmed `Uint8Array` of the written data |
+| `getBytes()` | `Uint8Array` | Returns a `Uint8Array` view of the written bytes (`0..length`, sharing the internal buffer) |
 | `writeByte(value: number)` | `void` | Writes a single unsigned byte |
 | `writeBytes(bytes: Uint8Array, length?: number)` | `void` | Writes raw bytes |
 | `writeBuffer(bytes: InputBuffer<Uint8Array>)` | `void` | Writes the content of an `InputBuffer` |
@@ -386,10 +386,12 @@ Static math helper functions used internally by filters, transforms, and drawing
 | `sign(x)` | `number` | -1, 0, or +1 |
 | `step(edge, x)` | `number` | 0 if `x < edge`, 1 otherwise |
 | `clamp(x, min, max)` | `number` | Clamps `x` to `[min, max]` |
+| `clampInt(x, min, max)` | `number` | Clamps `x` to `[min, max]` and truncates to integer |
 | `clampInt255(x)` | `number` | Clamps to `[0, 255]` and truncates to integer |
-| `lerp(a, b, t)` | `number` | Linear interpolation: `a + (b - a) * t` |
-| `gcd(a, b)` | `number` | Greatest common divisor |
-| `lcm(a, b)` | `number` | Least common multiple |
+| `length3(x, y, z)` | `number` | Euclidean length of a 3D vector |
+| `gcd(x, y)` | `number` | Greatest common divisor |
+| `isEven(num)` | `boolean` | Whether the number is even |
+| `cmp(a, b)` | `number` | Comparison: `-1` if `a < b`, `1` if `a > b`, `0` if equal |
 
 **Code Example:**
 
@@ -398,7 +400,7 @@ import { MathUtils } from 'image-in-browser';
 
 MathUtils.clamp(300, 0, 255);          // 255
 MathUtils.clampInt255(256.7);          // 255
-MathUtils.lerp(10, 20, 0.3);          // 13
+MathUtils.mix(10, 20, 0.3);            // 13
 MathUtils.smoothStep(0, 1, 0.5);      // 0.5
 MathUtils.smoothStep(0, 1, 0.25);     // ~0.156
 MathUtils.mix(0, 100, 0.25);          // 25
@@ -424,9 +426,12 @@ Type-punning and byte-reversal utilities for interpreting the same bit pattern a
 | `uint32ToFloat32(v)` | `number` | `number` | Reinterprets 32-bit integer as IEEE 754 float |
 | `float32ToUint32(v)` | `number` | `number` | Reinterprets float as 32-bit integer |
 | `uint64ToFloat64(v)` | `bigint` | `number` | Reinterprets 64-bit integer as IEEE 754 double |
-| `float64ToUint64(v)` | `number` | `bigint` | Reinterprets double as 64-bit integer |
-| `reverseBytes16(v)` | `number` | `number` | Swaps byte order of a 16-bit value |
-| `reverseBytes32(v)` | `number` | `number` | Swaps byte order of a 32-bit value |
+| `sshR(v, n)` / `ushR(v, n)` | `number` | `number` | Signed / unsigned right shift |
+| `sshL(v, n)` / `ushL(v, n)` | `number` | `number` | Signed / unsigned left shift |
+| `reverseByte(x)` | `number` | `number` | Reverses the 8 bits of a byte |
+| `countTrailingZeroBits(v)` | `number` | `number` | Counts consecutive trailing zero bits in a 32-bit value |
+| `bitLength(n)` | `number` | `number` | Number of bits needed to represent `n` |
+| `debugBits32(value?)` | `number` | `string` | Formats a value as a debug binary string (currently 33 characters because the loop includes bit index 32; returns `'undefined'` when omitted) |
 
 **Code Example:**
 
@@ -439,8 +444,8 @@ BitUtils.int8ToUint8(-1);    // 255
 BitUtils.uint32ToFloat32(0x3F800000); // 1.0
 BitUtils.float32ToUint32(1.0);        // 0x3F800000
 
-BitUtils.reverseBytes16(0x0102);      // 0x0201
-BitUtils.reverseBytes32(0x01020304);   // 0x04030201
+BitUtils.reverseByte(0x01);            // 0x80
+BitUtils.countTrailingZeroBits(8);     // 3
 ```
 
 ---
@@ -449,22 +454,28 @@ BitUtils.reverseBytes32(0x01020304);   // 0x04030201
 
 ### `ArrayUtils` (Abstract Class)
 
-Optimized bulk operations on typed arrays. Uses native copy operations when possible for performance.
+Optimized operations on typed arrays and arrays. Copy methods return a new
+typed array; range copying writes into an existing destination.
 
 | Method | Description |
 |--------|-------------|
-| `copyInt8(from, to, count)` | Copies `count` `Int8Array` elements |
-| `copyUint8(from, to, count)` | Copies `count` `Uint8Array` elements |
-| `copyInt16(from, to, count)` | Copies `count` `Int16Array` elements |
-| `copyUint16(from, to, count)` | Copies `count` `Uint16Array` elements |
-| `copyInt32(from, to, count)` | Copies `count` `Int32Array` elements |
-| `copyUint32(from, to, count)` | Copies `count` `Uint32Array` elements |
-| `copyFloat32(from, to, count)` | Copies `count` `Float32Array` elements |
-| `copyFloat64(from, to, count)` | Copies `count` `Float64Array` elements |
-| `copyRange(from, to, start, end)` | Copies a slice `[start, end)` between same-typed arrays |
-| `fill(arr, value)` | Fills entire array with a value |
-| `generate(arr, generator)` | Fills array using `generator(index) => number` |
-| `zip(arr, other, fn)` | Element-wise operation `fn(a[i], b[i])` on two arrays |
+| `copyInt8(from, begin?, end?)` | Returns a new `Int8Array` copy of `from[begin..end)` |
+| `copyUint8(from, begin?, end?)` | Returns a new `Uint8Array` copy |
+| `copyInt16(from, begin?, end?)` | Returns a new `Int16Array` copy |
+| `copyUint16(from, begin?, end?)` | Returns a new `Uint16Array` copy |
+| `copyInt32(from, begin?, end?)` | Returns a new `Int32Array` copy |
+| `copyUint32(from, begin?, end?)` | Returns a new `Uint32Array` copy |
+| `copyFloat32(from, begin?, end?)` | Returns a new `Float32Array` copy |
+| `copyFloat64(from, begin?, end?)` | Returns a new `Float64Array` copy |
+| `copy(from, begin?, end?)` | Dispatches the appropriate copy method; throws `LibError` for unknown array types |
+| `copyRange(from, fromStart, to, toStart, length)` | Copies `length` elements between two arrays of the same type |
+| `fill<T>(length, value)` | Returns a new array of `length` filled with `value` |
+| `generate<T>(length, func)` | Returns a new array with `func(index)` for each index |
+| `equals(a1, a2)` | Recursive equality for arrays/typed arrays |
+| `equalsRationalArray(a1, a2)` | Element-wise equality of `Rational[]` |
+| `getNumEnumValues(enumObject)` | Returns the numeric enum values |
+| `isNumArrayOrTypedArray(obj)` | Tests for a numeric array or typed array |
+| `isArrayOfRational(obj)` | Tests for an array of `Rational` objects |
 
 **Code Example:**
 
@@ -472,15 +483,13 @@ Optimized bulk operations on typed arrays. Uses native copy operations when poss
 import { ArrayUtils } from 'image-in-browser';
 
 const src = new Uint8Array([10, 20, 30, 40, 50]);
-const dst = new Uint8Array(5);
-ArrayUtils.copyUint8(src, dst, 5);
+const dst = ArrayUtils.copyUint8(src, 1, 4); // Uint8Array [20, 30, 40]
 
-ArrayUtils.fill(dst, 0xFF); // All bytes become 255
-ArrayUtils.generate(dst, (i) => i * 10); // [0, 10, 20, 30, 40]
+const filled = ArrayUtils.fill(5, 0xff); // [255, 255, 255, 255, 255]
+const generated = ArrayUtils.generate(5, (i) => i * 10); // [0, 10, 20, 30, 40]
 
-const a = new Float32Array([1, 2, 3]);
-const b = new Float32Array([4, 5, 6]);
-ArrayUtils.zip(a, b, (x, y) => x + y); // a becomes [5, 7, 9]
+const target = new Uint8Array(5);
+ArrayUtils.copyRange(src, 0, target, 0, 5); // target now holds src
 ```
 
 ---
@@ -500,7 +509,7 @@ Computes CRC-32 checksums (used by PNG, zlib, and other formats).
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `buffer` | `Uint8Array` | **Yes** | -- | Data to checksum |
-| `baseCrc` | `number` | No | `0xFFFFFFFF` | Starting CRC (for incremental/streaming checksums) |
+| `baseCrc` | `number` | No | `0` | Starting CRC (pass the previous finalized CRC for incremental checksums) |
 | `position` | `number` | No | `0` | Start position in buffer |
 | `length` | `number` | No | `buffer.length` | Number of bytes to include |
 
@@ -551,7 +560,7 @@ map.get('red')!.push(255);
 
 | Static Method | Returns | Description |
 |---------------|---------|-------------|
-| `getCodePoints(str)` | `Uint8Array` | Encodes string to UTF-8 code point bytes |
+| `getCodePoints(str)` | `Uint8Array` | Converts string characters to bytes (each code point must be in 0-255; otherwise throws `LibError`) |
 
 **Code Example:**
 
@@ -572,6 +581,8 @@ const bytes = StringUtils.getCodePoints('Hello');
 |---------------|---------|-------|-------------|
 | `crand()` | `number` | `[-1, 1]` | Uniform random in `[-1, 1]` |
 | `grand()` | `number` | Gaussian | Gaussian (normal) random with mean 0, std 1 |
+| `prand(z)` | `number` | Poisson | Poisson-distributed random variable with parameter `z` |
+| `intrand(max)` | `number` | `[0, max)` | Non-negative integer less than `max` |
 
 **Code Example:**
 
@@ -622,8 +633,11 @@ function convertFormatValue(
 ): number;
 ```
 
-`getRowStride` returns the byte length of one row. `convertFormatValue` converts
-one channel value between formats, clamping to the destination range.
+`getRowStride` returns the byte length of one row. `convertFormatValue`
+converts/scales one channel value between formats; float-to-integer conversions
+clamp normalized input to `[0, 1]`, while integer conversions use
+format-specific scaling/truncation and are not guaranteed to clamp out-of-range
+results.
 
 ```typescript
 import { Format, getRowStride, convertFormatValue } from 'image-in-browser';
@@ -654,14 +668,16 @@ const bytes = inflate(compressed, 1024 * 1024);
 The Packer functions exported under unambiguous names:
 
 ```typescript
-function deflateZlib(data: Uint8Array, opt?: { level?: number }): Uint8Array;
+function deflateZlib(data: Uint8Array, opt?: { level: number }): Uint8Array;
 function inflateZlib(file: Uint8Array, out?: Uint8Array): Uint8Array;
 ```
 
-`deflateZlib` writes a zlib header and Adler-32 checksum (`level` defaults to
-6); `inflateZlib` validates the header and, when the whole stream is
-decompressed, the checksum. Passing `out` caps the output and skips the checksum
-check, since the end of the stream is not reached.
+`deflateZlib` writes a zlib header and Adler-32 checksum. The runtime default
+level is 6 when `opt` is omitted; when `opt` is provided, its `level` property
+is required by the TypeScript type. `inflateZlib` validates the header and
+validates the Adler-32 checksum when the whole stream is decompressed. Passing
+`out` caps the output; the checksum is skipped only when `out` fills before the
+end of the stream, and is still checked when the whole stream fits in `out`.
 
 ```typescript
 import { deflateZlib, inflateZlib } from 'image-in-browser';
@@ -694,7 +710,7 @@ type TypedArray =
 
 ### `BufferEncoding`
 
-String encoding identifiers (used internally for text handling).
+Exported string-encoding union type; currently not used internally by the implementation.
 
 ```typescript
 type BufferEncoding =
@@ -712,7 +728,7 @@ type CompressionLevel = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | undefined;
 
 | Level | Meaning |
 |-------|---------|
-| `-1` | zlib default (level 6) |
+| `-1` | Accepted by the type but not handled by the deflate implementation (using it can throw); use 0-9 or omit `level` for default 6 |
 | `0` | No compression |
 | `1-3` | Fastest, lowest compression |
 | `4-6` | Balanced |
@@ -734,7 +750,10 @@ enum Interpolation {
 
 ## `LibError`
 
-Base error class for the library. All errors thrown by `image-in-browser` are instances of `LibError`, which extends the standard `Error` class. The decoding error contract is described in [[Decoding Limits & Errors|Decoding-Limits]].
+Base error class for the library, extending the standard `Error` class. Most
+library errors are `LibError`, but not every thrown value is one (for example,
+`new MemoryImage` throws `RangeError` for negative dimensions). The decoding
+error contract is described in [[Decoding Limits & Errors|Decoding-Limits]].
 
 | Constructor | |
 |---|---|
@@ -742,7 +761,7 @@ Base error class for the library. All errors thrown by `image-in-browser` are in
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `toString()` | `string` | Standard error representation |
+| `toString()` | `string` | Returns `LibError (message)` (custom format, not `Error.prototype.toString`) |
 
 **Code Example:**
 

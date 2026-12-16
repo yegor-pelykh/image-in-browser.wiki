@@ -136,6 +136,10 @@ interface GifEncoderInitOptions {
   dispose?: number;
 }
 
+interface JpegEncoderEncodeOptions extends EncoderEncodeOptions {
+  chroma?: JpegChroma;
+}
+
 interface VP8ConfigOptions {
   quality?: number;
   method?: number;
@@ -346,7 +350,7 @@ interface NormalizeOptions { image: MemoryImage; min: number; max: number; maskC
 interface PixelateOptions { image: MemoryImage; size: number; mode?: PixelateMode; amount?: number; linearBlend?: boolean; maskChannel?: Channel; mask?: MemoryImage; }
 interface QuantizeOptions { image: MemoryImage; numberOfColors?: number; method?: QuantizeMethod; dither?: DitherKernel; ditherSerpentine?: boolean; ditherScanOrder?: DitherScanOrder; ditherStrength?: number; }
 interface ReinhardToneMapOptions { image: MemoryImage; maskChannel?: Channel; mask?: MemoryImage; }
-interface RemapColorsOptions { image: MemoryImage; red?: Channel; green?: Channel; blue?: Channel; alpha?: Channel; maskChannel?: Channel; mask?: MemoryImage; }
+interface RemapColorsOptions { image: MemoryImage; red?: Channel; green?: Channel; blue?: Channel; alpha?: Channel; }
 interface ScaleRgbaOptions { image: MemoryImage; scale: Color; maskChannel?: Channel; mask?: MemoryImage; }
 interface SeparableConvolutionOptions { image: MemoryImage; kernel: SeparableKernel; linearBlend?: boolean; maskChannel?: Channel; mask?: MemoryImage; }
 interface SepiaOptions { image: MemoryImage; amount?: number; maskChannel?: Channel; mask?: MemoryImage; }
@@ -427,6 +431,17 @@ interface ExifTagInitOptions {
 ```
 
 ---
+
+## PNG CICP Data
+
+```typescript
+interface PngCicpData {
+  readonly colorPrimaries: number;
+  readonly transferCharacteristics: number;
+  readonly matrixCoefficients: number;
+  readonly videoFullRangeFlag: number;
+}
+```
 
 ## Format-Specific Init Options
 
@@ -519,29 +534,76 @@ The layer and effect model is documented in
 [[PSD Format Internals|PSD-Format]].
 
 ```typescript
-interface PsdEffectOptions { version: number; enabled: boolean; }
+interface PsdEffectOptions {
+  version: number;
+  enabled: boolean;
+}
+
 interface PsdBevelEffectOptions extends PsdEffectOptions {
-  angle?: number; altitude?: number; depth?: number; size?: number; soften?: number;
-  highlightMode?: string; highlightColor?: Color; shadowMode?: string; shadowColor?: Color;
+  angle: number;
+  strength: number;
+  blur: number;
+  highlightBlendMode: string;
+  shadowBlendMode: string;
+  highlightColor: number[];
+  shadowColor: number[];
+  bevelStyle: number;
+  highlightOpacity: number;
+  shadowOpacity: number;
+  globalAngle: boolean;
+  upOrDown: number;
+  realHighlightColor?: number[];
+  realShadowColor?: number[];
 }
+
 interface PsdDropShadowEffectOptions extends PsdEffectOptions {
-  angle?: number; distance?: number; spread?: number; size?: number; noise?: number;
-  color?: Color; useGlobalLight?: boolean;
+  blur: number;
+  intensity: number;
+  angle: number;
+  distance: number;
+  color: number[];
+  blendMode: string;
+  globalAngle: boolean;
+  opacity: number;
+  nativeColor: number[];
 }
+
 interface PsdInnerShadowEffectOptions extends PsdEffectOptions {
-  angle?: number; distance?: number; choke?: number; size?: number; noise?: number;
-  color?: Color; useGlobalLight?: boolean;
+  blur: number;
+  intensity: number;
+  angle: number;
+  distance: number;
+  color: number[];
+  blendMode: string;
+  globalAngle: boolean;
+  opacity: number;
+  nativeColor: number[];
 }
+
 interface PsdInnerGlowEffectOptions extends PsdEffectOptions {
-  color?: Color; size?: number; choke?: number; noise?: number;
-  source?: string; range?: number; jitter?: number;
+  blur: number;
+  intensity: number;
+  color: number[];
+  blendMode: string;
+  opacity: number;
+  invert?: boolean;
+  nativeColor?: number[];
 }
+
 interface PsdOuterGlowEffectOptions extends PsdEffectOptions {
-  color?: Color; size?: number; spread?: number; noise?: number;
-  range?: number; jitter?: number;
+  blur: number;
+  intensity: number;
+  color: number[];
+  blendMode: string;
+  opacity: number;
+  nativeColor?: number[];
 }
+
 interface PsdSolidFillEffectOptions extends PsdEffectOptions {
-  color?: Color;
+  blendMode: string;
+  color: number[];
+  opacity: number;
+  nativeColor: number[];
 }
 ```
 

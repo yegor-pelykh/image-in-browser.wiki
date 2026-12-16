@@ -18,8 +18,8 @@ interface Color {
   readonly maxIndexValue: number;
   readonly isLdrFormat: boolean;
   readonly isHdrFormat: boolean;
-  hasPalette: boolean;
-  palette: Palette | undefined;
+  readonly hasPalette: boolean;
+  readonly palette: Palette | undefined;
   index: number;
   r: number;
   g: number;
@@ -39,7 +39,7 @@ interface Color {
   setRgba(r: number, g: number, b: number, a: number): void;
   toArray(): number[];
   clone(): Color;
-  convert(opt?: ColorConvertOptions): Color;
+  convert(opt: ColorConvertOptions): Color;
   equals(other: Color | number[]): boolean;
 }
 ```
@@ -53,9 +53,9 @@ interface Color {
 | `maxChannelValue` | `number` | Maximum channel value in native range |
 | `maxIndexValue` | `number` | Maximum palette index value |
 | `isLdrFormat` | `boolean` | True for uint1-uint8 formats |
-| `isHdrFormat` | `boolean` | True for uint16+, int*, float* |
-| `hasPalette` | `boolean` | Whether a palette is available |
-| `palette` | `Palette \| undefined` | The associated palette (get/set) |
+| `isHdrFormat` | `boolean` | True for uint16+, int*, float* (except `ColorFloat64`, which currently reports LDR/`false`) |
+| `hasPalette` | `boolean` | Whether a palette is available (read-only) |
+| `palette` | `Palette \| undefined` | The associated palette (read-only) |
 | `index` | `number` | Palette index (get/set) |
 | `r` | `number` | Red channel (get/set) |
 | `g` | `number` | Green channel (get/set) |
@@ -135,7 +135,7 @@ class ColorUint8 implements Color {
 | `ColorInt32` | `Int32Array` | 2147483647 | Yes |
 | `ColorFloat16` | `Uint16Array` | 1 | Yes |
 | `ColorFloat32` | `Float32Array` | 1 | Yes |
-| `ColorFloat64` | `Float64Array` | 1 | Yes |
+| `ColorFloat64` | `Float64Array` | 1 | No (currently reports LDR; `MemoryImageDataFloat64` reports HDR) |
 | `ColorRgb8 extends ColorUint8` | `Uint8Array` | 255 | No |
 | `ColorRgba8 extends ColorUint8` | `Uint8Array` | 255 | No |
 
@@ -147,8 +147,8 @@ Abstracts the raw pixel buffer.
 
 ```typescript
 interface MemoryImageData extends Iterable<Pixel> {
-  readonly width: number;
-  readonly height: number;
+  width: number;
+  height: number;
   readonly numChannels: number;
   readonly format: Format;
   readonly formatType: FormatType;
@@ -160,19 +160,27 @@ interface MemoryImageData extends Iterable<Pixel> {
   hasPalette: boolean;
   palette: Palette | undefined;
   readonly byteLength: number;
+  readonly length: number;
   readonly rowStride: number;
   readonly buffer: ArrayBufferLike;
+  getRange(x: number, y: number, width: number, height: number): Iterator<Pixel>;
+  getColor(r: number, g: number, b: number, a?: number): Color;
+  toUint8Array(): Uint8Array;
   getBytes(opt?: MemoryImageDataGetBytesOptions): Uint8Array;
   getPixel(x: number, y: number, pixel?: Pixel): Pixel;
-  getPixelSafe(x: number, y: number, pixel?: Pixel): Pixel;
-  getPixelClamped(x: number, y: number, pixel?: Pixel): Pixel;
   setPixel(x: number, y: number, c: Color): void;
   setPixelR(x: number, y: number, v: number): void;
   setPixelRgb(x: number, y: number, r: number, g: number, b: number): void;
   setPixelRgba(x: number, y: number, r: number, g: number, b: number, a: number): void;
-  clone(): MemoryImageData;
+  setPixelRgbSafe(x: number, y: number, r: number, g: number, b: number): void;
+  setPixelRgbaSafe(x: number, y: number, r: number, g: number, b: number, a: number): void;
+  clear(c?: Color): void;
+  clone(noPixels?: boolean): MemoryImageData;
 }
 ```
+
+`getPixelSafe` and `getPixelClamped` are methods of `MemoryImage`, not of the
+`MemoryImageData` interface.
 
 ### Concrete ImageData Classes
 
@@ -208,7 +216,9 @@ interface MemoryImageDataGetBytesOptions {
 import { decodeJpg, ChannelOrder } from 'image-in-browser';
 
 const image = decodeJpg({ data: jpgBytes });
+if (!image) throw new Error('Decode failed');
 const data = image.data;  // MemoryImageData instance
+if (!data) throw new Error('Image has no data');
 
 // Access raw pixel buffer
 const rawBytes = data.getBytes({ order: ChannelOrder.rgba });
@@ -235,8 +245,8 @@ interface Pixel extends Color, Iterator<Pixel> {
   readonly isValid: boolean;
   readonly width: number;
   readonly height: number;
-  x: number;
-  y: number;
+  readonly x: number;
+  readonly y: number;
   readonly xNormalized: number;
   readonly yNormalized: number;
   setPosition(x: number, y: number): void;
@@ -251,10 +261,10 @@ interface Pixel extends Color, Iterator<Pixel> {
 const UndefinedPixel: PixelUndefined;
 ```
 
-A sentinel/singleton value representing an invalid or out-of-bounds pixel. Has `isValid === false` and returns zero for all color channels.
+A sentinel/singleton value representing an invalid pixel (returned by `getPixelSafe` for out-of-bounds coordinates and when an image has no data). Has `isValid === false` and returns zero for all color channels.
 
 ```typescript
-const pixel = image.getPixel(-1, -1);
+const pixel = image.getPixelSafe(-1, -1);
 if (!pixel.isValid) {
   console.log('Pixel out of bounds');
 }
@@ -266,6 +276,7 @@ if (!pixel.isValid) {
 import { decodeJpg } from 'image-in-browser';
 
 const image = decodeJpg({ data: jpgBytes });
+if (!image) throw new Error('Decode failed');
 
 // For...of iteration (convenient, slight allocation overhead)
 for (const pixel of image) {
@@ -301,10 +312,17 @@ interface Palette {
   readonly format: Format;
   setRgb(index: number, r: number, g: number, b: number): void;
   setRgba(index: number, r: number, g: number, b: number, a: number): void;
+  set(index: number, channel: number, value: number): void;
+  get(index: number, channel: number): number;
   getRed(index: number): number;
+  setRed(index: number, value: number): void;
   getGreen(index: number): number;
+  setGreen(index: number, value: number): void;
   getBlue(index: number): number;
+  setBlue(index: number, value: number): void;
   getAlpha(index: number): number;
+  setAlpha(index: number, value: number): void;
+  toUint8Array(): Uint8Array;
   clone(): Palette;
 }
 ```
@@ -321,11 +339,12 @@ import { MemoryImage, Format, PaletteUint8 } from 'image-in-browser';
 const image = new MemoryImage({
   width: 100, height: 100,
   format: Format.uint8,
+  numChannels: 4,
   withPalette: true,
   paletteFormat: Format.uint8,
 });
 
-const palette = image.palette;
+const palette = image.palette!;
 palette.setRgba(0, 255, 0, 0, 255);    // Red
 palette.setRgba(1, 0, 255, 0, 255);    // Green
 palette.setRgba(2, 0, 0, 255, 255);    // Blue
@@ -362,6 +381,7 @@ interface Quantizer {
 import { OctreeQuantizer, decodePng } from 'image-in-browser';
 
 const image = decodePng({ data: pngBytes });
+if (!image) throw new Error('Decode failed');
 const quantizer = new OctreeQuantizer(image, 256);
 const indexed = quantizer.getIndexImage(image); // Palette-indexed version
 ```

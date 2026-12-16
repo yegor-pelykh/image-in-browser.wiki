@@ -17,10 +17,11 @@ class PsdImage implements DecodeInfo {
 }
 ```
 
-The constructor parses the header and image/layer resource blocks and validates
-the signature, version and padding. Channel count (1-56), dimensions and the
-pixel limit are checked in `decode()`; `readLayerAndMaskData` rejects data too
-small for its declared planes. A value `<= 0` disables the pixel limit; see
+The constructor parses the header and slices out the image resource,
+layer/mask and image data blocks, validating the signature, version and
+padding. Channel count (1-56), dimensions and the pixel limit are checked in
+`decode()`; `readLayerAndMaskData` rejects data too small for its declared
+planes. A value `<= 0` disables the pixel limit; see
 [[Decoding Limits & Errors|Decoding-Limits]] for the shared default and
 per-decoder limits. `createImageFromChannels` accepts 8- and 16-bit input but
 always creates an 8-bit/channel `MemoryImage`, so 16-bit samples are truncated
@@ -44,7 +45,7 @@ to their high byte; 16-bit RLE data is not decoded correctly. 1-bit (bitmap) and
 | `colorMode` | `PsdColorMode \| undefined` | Color mode |
 | `layers` | `PsdLayer[]` | All layers (top-to-bottom) |
 | `mergeImageChannels` | `PsdChannel[]` | Merged composite image channels |
-| `mergedImage` | `MemoryImage \| undefined` | Pre-composited flat image (lazy) |
+| `mergedImage` | `MemoryImage \| undefined` | Pre-composited flat image, populated eagerly during `decode()` |
 | `imageResources` | `Map<number, PsdImageResource>` | Image resources by ID |
 | `hasAlpha` | `boolean` | True if the file contains transparency information |
 | `isValid` | `boolean` | True if signature matches `psdSignature` |
@@ -55,7 +56,7 @@ to their high byte; 16-bit RLE data is not decoded correctly. 1-bit (bitmap) and
 |--------|-----------|-------------|
 | `decode` | `decode(): boolean` | Parses the PSD structure and builds the stored merged composite; returns success |
 | `decodeImage` | `decodeImage(): MemoryImage \| undefined` | Decodes and returns the stored merged composite |
-| `renderImage` | `renderImage(): MemoryImage` | Returns the stored merged composite; layer blending is not applied |
+| `renderImage` | `renderImage(): MemoryImage` | Returns the stored merged composite when `decode()` populated it; otherwise creates an image and blends visible layers |
 | `createImageFromChannels` | `static createImageFromChannels(width, height, channelList, colorMode?, bitDepth?): MemoryImage` | Creates a MemoryImage from raw channel data |
 
 ---
@@ -170,7 +171,7 @@ class PsdLayer {
 | `opacity` | `number` | Layer opacity (0-255) |
 | `clipping` | `number \| undefined` | Clipping group ID |
 | `flags` | `number` | Layer flags bitmask |
-| `compression` | `number \| undefined` | Channel data compression |
+| `compression` | `number \| undefined` | Always `undefined`; layer parsing never sets it (channel compression is read in `PsdChannel.readPlane`) |
 | `name` | `string \| undefined` | Layer name |
 | `channels` | `PsdChannel[]` | Layer channels (RGB + alpha + masks) |
 | `mask` | `PsdMask \| undefined` | Parsed layer mask data (not applied during decoding) |
@@ -237,8 +238,11 @@ class PsdChannel {
 |----------|-------|-------------|
 | `compressNone` | `0` | Raw uncompressed data |
 | `compressRle` | `1` | RLE (PackBits) compression |
-| `compressZip` | `2` | ZIP compression (without prediction) |
-| `compressZipPredictor` | `3` | ZIP compression with predictor |
+| `compressZip` | `2` | ZIP compression (without prediction; constant only — not decoded) |
+| `compressZipPredictor` | `3` | ZIP compression with predictor (constant only — not decoded) |
+
+`readPlane` currently decodes `compressNone` and `compressRle`; any other
+compression value throws `LibError`.
 
 ### Static Methods
 
@@ -451,7 +455,7 @@ Solid color fill layer effect.
 
 ## Layer Group Data
 
-### `PsdLayerData` (Abstract)
+### `PsdLayerData`
 
 ```typescript
 class PsdLayerData {
